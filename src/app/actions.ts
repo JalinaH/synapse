@@ -25,6 +25,7 @@ import {
   MAX_CHAT_HISTORY_CHARS,
   type SourceNote,
   type KeywordCandidateNote,
+  type CitationSource,
 } from "@/lib/helpers";
 
 // Initialize Gemini Client
@@ -424,23 +425,44 @@ export async function updateNote(formData: FormData) {
 }
 
 // 4. Chat Action (RAG)
+export type ChatResult = {
+  answer: string;
+  sources: CitationSource[];
+  /** Set when the request failed. Shown as an error, never as an answer. */
+  error?: string;
+};
+
+const EMPTY_ANSWER_ERROR = "The AI returned an empty response.";
+
+function requireAnswerText(text: string | undefined) {
+  const answer = text?.trim();
+  if (!answer) throw new Error(EMPTY_ANSWER_ERROR);
+  return answer;
+}
+
+function chatError(error: string): ChatResult {
+  return { answer: "", sources: [], error };
+}
+
 export async function chatWithBrain(
   history: { role: string; content: string }[],
   userQuestion: string,
-) {
+): Promise<ChatResult> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return { answer: "Please log in.", sources: [] };
+  if (!user) return chatError("Please log in.");
   if (!chatLimiter.check(user.id))
-    return { answer: "You're sending messages too quickly. Please slow down.", sources: [] };
+    return chatError("You're sending messages too quickly. Please slow down.");
   scheduleEmbeddingDrain(supabase, user.id, 2);
+
+  let creditEntryId: string | null = null;
 
   try {
     // 1. Reserve credit atomically BEFORE doing any work.
     //    Prevents concurrent requests from bypassing limits.
-    const creditEntryId = await checkCredits(supabase, "chat");
+    creditEntryId = await checkCredits(supabase, "chat");
     const chatHistoryContext = buildHistoryContext(
       history,
       MAX_CHAT_HISTORY_MESSAGES,
@@ -490,7 +512,7 @@ export async function chatWithBrain(
       });
 
       return {
-        answer: response.text || "",
+        answer: requireAnswerText(response.text),
         sources: buildCitationSources(
           (notes as SourceNote[] | null | undefined) || [],
           userQuestion,
@@ -574,7 +596,7 @@ export async function chatWithBrain(
       });
 
       return {
-        answer: response.text || "",
+        answer: requireAnswerText(response.text),
         sources: buildCitationSources(
           mergedNotes as SourceNote[],
           userQuestion,
@@ -650,18 +672,24 @@ export async function chatWithBrain(
     });
 
     return {
-      answer: response.text || "",
+      answer: requireAnswerText(response.text),
       sources: buildCitationSources(
         (relatedNotes as SourceNote[] | null | undefined) || [],
         userQuestion,
       ),
     };
   } catch (err) {
-    console.error(err);
-    return {
-      answer: err instanceof Error ? err.message : "I ran into a problem.",
-      sources: [],
-    };
+    console.error("Chat failed:", err);
+
+    // The user should not pay for a failed answer.
+    if (creditEntryId) await refundCredit(supabase, creditEntryId);
+
+    if (isCreditLimitError(err)) {
+      return chatError((err as Error).message);
+    }
+    return chatError(
+      "I ran into a problem answering that. Your credit was not charged. Please try again.",
+    );
   }
 }
 
