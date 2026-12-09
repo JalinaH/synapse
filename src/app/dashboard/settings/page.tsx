@@ -1,4 +1,4 @@
-import { signOut } from "@/app/actions";
+import { SignOutForm } from "@/components/sign-out-form";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function SettingsPage() {
@@ -22,11 +22,11 @@ export default async function SettingsPage() {
         </div>
 
         <div className="pt-4 border-t">
-          <form action={signOut}>
+          <SignOutForm>
             <button className="text-red-600 text-sm font-medium hover:underline">
               Sign out of Synapse
             </button>
-          </form>
+          </SignOutForm>
         </div>
       </div>
     </div>
