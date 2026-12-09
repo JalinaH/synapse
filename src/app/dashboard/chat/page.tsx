@@ -19,6 +19,7 @@ import Markdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import { useTheme } from "@/components/theme-provider";
 import { createClient } from "@/lib/supabase/client";
+import { MAX_CHAT_QUESTION_CHARS } from "@/lib/validation";
 import {
   getChatStorageKeys,
   removeLegacyChatStorage,
@@ -748,6 +749,7 @@ export default function ChatPage() {
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              maxLength={MAX_CHAT_QUESTION_CHARS}
               placeholder="Continue this thread..."
               className={`flex-1 p-4 rounded-xl border transition-colors ${
                 isDark

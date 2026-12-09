@@ -10,6 +10,17 @@ import { authLimiter, chatLimiter, embeddingLimiter } from "@/lib/rate-limit";
 import { after } from "next/server";
 import { headers } from "next/headers";
 import {
+  chatQuestionSchema,
+  firstIssue,
+  formFields,
+  noteIdSchema,
+  parseChatHistory,
+  profileSchema,
+  searchQuerySchema,
+  signInSchema,
+  signUpSchema,
+} from "@/lib/validation";
+import {
   extractEmbedding,
   normalizeTags,
   resolveCreditState,
@@ -317,7 +328,11 @@ export async function addNote(formData: FormData) {
 }
 
 // 2. Search Action
-export async function searchNotes(query: string) {
+export async function searchNotes(rawQuery: string) {
+  const parsedQuery = searchQuerySchema.safeParse(rawQuery);
+  if (!parsedQuery.success) return [];
+  const query = parsedQuery.data;
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -363,9 +378,9 @@ export async function searchNotes(query: string) {
 
 // 3. Update Note
 export async function updateNote(formData: FormData) {
-  const noteId = formData.get("noteId") as string;
-  const content = formData.get("content") as string;
+  const { noteId, content } = formFields(formData, ["noteId", "content"]);
   if (!noteId || !content) return { error: "Missing data" };
+  if (!noteIdSchema.safeParse(noteId).success) return { error: "Invalid note id" };
   const tags = parseTagsInput(formData.get("tags"));
 
   const supabase = await createClient();
@@ -425,9 +440,16 @@ export async function updateNote(formData: FormData) {
 
 // 4. Chat Action (RAG)
 export async function chatWithBrain(
-  history: { role: string; content: string }[],
-  userQuestion: string,
+  rawHistory: { role: string; content: string }[],
+  rawQuestion: string,
 ) {
+  const parsedQuestion = chatQuestionSchema.safeParse(rawQuestion);
+  if (!parsedQuestion.success) {
+    return { answer: firstIssue(parsedQuestion.error), sources: [] };
+  }
+  const userQuestion = parsedQuestion.data;
+  const history = parseChatHistory(rawHistory);
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -667,8 +689,9 @@ export async function chatWithBrain(
 
 // 5. Delete Note
 export async function deleteNote(formData: FormData) {
-  const noteId = formData.get("noteId") as string;
+  const { noteId } = formFields(formData, ["noteId"]);
   if (!noteId) return { error: "Missing note id" };
+  if (!noteIdSchema.safeParse(noteId).success) return { error: "Invalid note id" };
   const supabase = await createClient();
 
   const {
@@ -879,10 +902,11 @@ export async function signUp(formData: FormData) {
   if (!authLimiter.check(ip))
     return { error: "Too many attempts. Please try again later." };
 
-  const email = formData.get("email") as string;
-  const password = formData.get("password") as string;
-  const firstName = formData.get("firstName") as string;
-  const lastName = formData.get("lastName") as string;
+  const parsed = signUpSchema.safeParse(
+    formFields(formData, ["email", "password", "firstName", "lastName"]),
+  );
+  if (!parsed.success) return { error: firstIssue(parsed.error) };
+  const { email, password, firstName, lastName } = parsed.data;
   const origin = (await import("next/headers"))
     .headers()
     .then((h) => h.get("origin"));
@@ -908,8 +932,11 @@ export async function signIn(formData: FormData) {
   if (!authLimiter.check(ip))
     return { error: "Too many attempts. Please try again later." };
 
-  const email = formData.get("email") as string;
-  const password = formData.get("password") as string;
+  const parsed = signInSchema.safeParse(
+    formFields(formData, ["email", "password"]),
+  );
+  if (!parsed.success) return { error: firstIssue(parsed.error) };
+  const { email, password } = parsed.data;
   const supabase = await createClient();
   const { error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) return { error: error.message };
@@ -922,18 +949,40 @@ export async function signOut() {
   redirect("/auth/login");
 }
 
+// Used directly as a <form action>, so it reports results through the URL
+// (?profile=saved or ?profileError=...) instead of a return value.
 export async function updateProfile(formData: FormData) {
-  const firstName = formData.get("firstName") as string;
-  const lastName = formData.get("lastName") as string;
+  const profilePath = "/dashboard/profile";
+  const parsed = profileSchema.safeParse(
+    formFields(formData, ["firstName", "lastName"]),
+  );
+  if (!parsed.success) {
+    redirect(
+      `${profilePath}?profileError=${encodeURIComponent(firstIssue(parsed.error))}`,
+    );
+  }
+
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) throw new Error("Unauthorized");
+  if (!user) redirect("/auth/login");
 
-  await supabase
+  const { error } = await supabase
     .from("profiles")
-    .update({ first_name: firstName, last_name: lastName })
+    .update({
+      first_name: parsed.data.firstName,
+      last_name: parsed.data.lastName,
+    })
     .eq("id", user.id);
-  revalidatePath("/dashboard/profile");
+
+  if (error) {
+    console.error("Profile update failed:", error.message);
+    redirect(
+      `${profilePath}?profileError=${encodeURIComponent("Could not save your profile. Please try again.")}`,
+    );
+  }
+
+  revalidatePath(profilePath);
+  redirect(`${profilePath}?profile=saved`);
 }
