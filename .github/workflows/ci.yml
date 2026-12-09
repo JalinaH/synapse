@@ -85,3 +85,46 @@ jobs:
 
             - name: Build
               run: pnpm build
+
+    e2e:
+        runs-on: ubuntu-latest
+        needs: [lint, test]
+        env:
+            # Unreachable placeholder: smoke tests only cover public pages and
+            # the signed-out auth guard, so no real Supabase project is needed.
+            NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+            NEXT_PUBLIC_SUPABASE_ANON_KEY: e2e-placeholder-key
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v6
+
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v6
+              with:
+                  version: 9
+
+            - name: Setup Node
+              uses: actions/setup-node@v6
+              with:
+                  node-version: 20
+                  cache: "pnpm"
+
+            - name: Install dependencies
+              run: pnpm install --frozen-lockfile
+
+            - name: Install Playwright browser
+              run: pnpm exec playwright install --with-deps chromium
+
+            - name: Build
+              run: pnpm build
+
+            - name: Run smoke tests
+              run: pnpm test:e2e
+
+            - name: Upload Playwright report
+              if: failure()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: playwright-report
+                  path: playwright-report/
+                  retention-days: 7
