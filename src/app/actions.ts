@@ -32,7 +32,6 @@ const genAI = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY!,
 });
 
-const MAX_CREDIT_UPDATE_ATTEMPTS = 3;
 const EMBEDDING_MODEL =
   process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
 const MAX_SUMMARY_CONTEXT_CHARS = 20000;
@@ -87,7 +86,7 @@ async function processSinglePendingEmbedding(
   if (!normalizedContent) return false;
 
   // Reserve credit atomically BEFORE doing expensive API work.
-  await checkCredits(supabase, userId);
+  const creditEntryId = await checkCredits(supabase, "embedding");
 
   let result;
   try {
@@ -97,13 +96,13 @@ async function processSinglePendingEmbedding(
       config: { outputDimensionality: 768 },
     });
   } catch (apiError) {
-    await refundCredit(supabase, userId);
+    await refundCredit(supabase, creditEntryId);
     throw apiError;
   }
 
   const vector = extractEmbedding(result);
   if (!vector) {
-    await refundCredit(supabase, userId);
+    await refundCredit(supabase, creditEntryId);
     throw new Error("Failed to generate embedding");
   }
 
@@ -118,12 +117,12 @@ async function processSinglePendingEmbedding(
     .select("id");
 
   if (updateError) {
-    await refundCredit(supabase, userId);
+    await refundCredit(supabase, creditEntryId);
     throw new Error(updateError.message);
   }
   // Another worker already processed this note — refund the reserved credit.
   if (!updatedRows || updatedRows.length === 0) {
-    await refundCredit(supabase, userId);
+    await refundCredit(supabase, creditEntryId);
     return false;
   }
 
@@ -203,88 +202,33 @@ async function assertCreditsAvailable(
 }
 
 // Check 1: Monthly AI Credits
-async function checkCredits(supabase: SupabaseClient, userId: string) {
-  const now = new Date();
+// Charges credits atomically in the database (consume_credits RPC) and returns
+// the ledger entry id, which is needed to refund the charge if the work fails.
+// Clients cannot write credits_used or tier directly; see
+// supabase/migrations/20261209000000_lock_down_profile_billing.sql.
+async function checkCredits(
+  supabase: SupabaseClient,
+  reason: string,
+  amount = 1,
+): Promise<string> {
+  const { data, error } = await supabase.rpc("consume_credits", {
+    p_amount: amount,
+    p_reason: reason,
+  });
 
-  for (let attempt = 0; attempt < MAX_CREDIT_UPDATE_ATTEMPTS; attempt += 1) {
-    const { data: profile, error } = await supabase
-      .from("profiles")
-      .select("tier, credits_used, billing_start_date")
-      .eq("id", userId)
-      .single();
-
-    if (error) throw new Error(error.message);
-    if (!profile) throw new Error("Profile not found");
-
-    const {
-      limit,
-      currentUsage,
-      billingStartRaw,
-      isNewCycle,
-      normalizedUsage,
-      nextBillingStart,
-    } = resolveCreditState(profile, now);
-
-    if (normalizedUsage >= limit) {
-      throw new Error(
-        `Monthly AI credit limit (${limit}) reached. Upgrade plan.`,
-      );
-    }
-
-    // Optimistic update to reduce concurrent double-charges.
-    let updateQuery = supabase
-      .from("profiles")
-      .update({
-        credits_used: normalizedUsage + 1,
-        billing_start_date: nextBillingStart,
-      })
-      .eq("id", userId);
-
-    if (profile.credits_used === null || profile.credits_used === undefined) {
-      updateQuery = updateQuery.is("credits_used", null);
-    } else {
-      updateQuery = updateQuery.eq("credits_used", currentUsage);
-    }
-
-    if (!isNewCycle && billingStartRaw) {
-      updateQuery = updateQuery.eq("billing_start_date", billingStartRaw);
-    }
-
-    const { data: updatedRows, error: updateError } = await updateQuery.select(
-      "credits_used",
-    );
-
-    if (updateError) throw new Error(updateError.message);
-    if (updatedRows && updatedRows.length > 0) return;
+  if (error) throw new Error(error.message);
+  if (typeof data !== "string" || !data) {
+    throw new Error("Unable to update credits. Please retry.");
   }
-
-  throw new Error("Unable to update credits. Please retry.");
+  return data;
 }
 
-// Refund a single credit (best-effort, used when work fails after reservation)
-async function refundCredit(supabase: SupabaseClient, userId: string) {
-  for (let attempt = 0; attempt < MAX_CREDIT_UPDATE_ATTEMPTS; attempt += 1) {
-    const { data: profile, error } = await supabase
-      .from("profiles")
-      .select("credits_used")
-      .eq("id", userId)
-      .single();
-
-    if (error || !profile) return; // best-effort: don't throw on refund failure
-
-    const currentUsage =
-      typeof profile.credits_used === "number" ? profile.credits_used : 0;
-    if (currentUsage <= 0) return;
-
-    const { data: updatedRows } = await supabase
-      .from("profiles")
-      .update({ credits_used: currentUsage - 1 })
-      .eq("id", userId)
-      .eq("credits_used", currentUsage)
-      .select("credits_used");
-
-    if (updatedRows && updatedRows.length > 0) return;
-  }
+// Refund a charge (best-effort, used when work fails after reservation).
+async function refundCredit(supabase: SupabaseClient, ledgerEntryId: string) {
+  const { error } = await supabase.rpc("refund_credits", {
+    p_entry_id: ledgerEntryId,
+  });
+  if (error) console.error("Credit refund failed:", error.message);
 }
 
 // Check 2: Storage Limit
@@ -496,7 +440,7 @@ export async function chatWithBrain(
   try {
     // 1. Reserve credit atomically BEFORE doing any work.
     //    Prevents concurrent requests from bypassing limits.
-    await checkCredits(supabase, user.id);
+    const creditEntryId = await checkCredits(supabase, "chat");
     const chatHistoryContext = buildHistoryContext(
       history,
       MAX_CHAT_HISTORY_MESSAGES,
@@ -517,14 +461,14 @@ export async function chatWithBrain(
       if (error) throw new Error(error.message);
 
       if (!notes || notes.length === 0) {
-        await refundCredit(supabase, user.id);
+        await refundCredit(supabase, creditEntryId);
         return { answer: "You don't have any notes to summarize yet.", sources: [] };
       }
 
       const contextText = buildSummaryContext(notes, MAX_SUMMARY_CONTEXT_CHARS);
 
       if (!contextText) {
-        await refundCredit(supabase, user.id);
+        await refundCredit(supabase, creditEntryId);
         return { answer: "I couldn't find any note content to summarize.", sources: [] };
       }
 
@@ -597,7 +541,7 @@ export async function chatWithBrain(
       );
 
       if (!mergedNotes.length) {
-        await refundCredit(supabase, user.id);
+        await refundCredit(supabase, creditEntryId);
         return { answer: "You don't have any notes to use yet.", sources: [] };
       }
 
@@ -607,7 +551,7 @@ export async function chatWithBrain(
       );
 
       if (!contextText) {
-        await refundCredit(supabase, user.id);
+        await refundCredit(supabase, creditEntryId);
         return { answer: "I couldn't build a context from your notes.", sources: [] };
       }
 
@@ -992,27 +936,4 @@ export async function updateProfile(formData: FormData) {
     .update({ first_name: firstName, last_name: lastName })
     .eq("id", user.id);
   revalidatePath("/dashboard/profile");
-}
-
-// Dev-Only Upgrade Action
-export async function upgradeTier(formData: FormData) {
-  if (process.env.NODE_ENV === "production") {
-    return { error: "Tier upgrades are disabled in production." };
-  }
-
-  const newTier = formData.get("tier") as string;
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Unauthorized" };
-
-  const { error } = await supabase
-    .from("profiles")
-    .update({ tier: newTier })
-    .eq("id", user.id);
-
-  if (error) return { error: error.message };
-  revalidatePath("/dashboard/profile");
-  return { success: true };
 }
