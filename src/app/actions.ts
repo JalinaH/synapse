@@ -76,6 +76,30 @@ function isCreditLimitError(error: unknown) {
   return error.message.includes("Monthly AI credit limit");
 }
 
+type EmbeddingStatus = "pending" | "indexed" | "failed";
+type EmbeddingErrorCode = "credit_limit" | "empty" | "error";
+
+// Records why a note is not indexed, but only if it has not been edited or
+// indexed in the meantime.
+async function setEmbeddingStatus(
+  supabase: SupabaseClient,
+  userId: string,
+  noteId: string,
+  content: string,
+  status: EmbeddingStatus,
+  errorCode: EmbeddingErrorCode | null,
+) {
+  const { error } = await supabase
+    .from("notes")
+    .update({ embedding_status: status, embedding_error: errorCode })
+    .eq("id", noteId)
+    .eq("user_id", userId)
+    .eq("content", content)
+    .is("embedding", null);
+
+  if (error) console.error("Failed to record embedding status:", error.message);
+}
+
 async function processSinglePendingEmbedding(
   supabase: SupabaseClient,
   userId: string,
@@ -83,7 +107,11 @@ async function processSinglePendingEmbedding(
   content: string,
 ) {
   const normalizedContent = content.trim();
-  if (!normalizedContent) return false;
+  if (!normalizedContent) {
+    // Nothing to embed; mark it so it stops occupying the front of the queue.
+    await setEmbeddingStatus(supabase, userId, noteId, content, "failed", "empty");
+    return false;
+  }
 
   // Reserve credit atomically BEFORE doing expensive API work.
   const creditEntryId = await checkCredits(supabase, "embedding");
@@ -109,7 +137,11 @@ async function processSinglePendingEmbedding(
   // Update only if content still matches and embedding is still pending.
   const { data: updatedRows, error: updateError } = await supabase
     .from("notes")
-    .update({ embedding: vector })
+    .update({
+      embedding: vector,
+      embedding_status: "indexed",
+      embedding_error: null,
+    })
     .eq("id", noteId)
     .eq("user_id", userId)
     .eq("content", content)
@@ -141,7 +173,7 @@ async function processPendingEmbeddingsForUser(
     .from("notes")
     .select("id, content")
     .eq("user_id", userId)
-    .is("embedding", null)
+    .eq("embedding_status", "pending")
     .order("created_at", { ascending: true })
     .limit(maxJobs);
 
@@ -158,7 +190,16 @@ async function processPendingEmbeddingsForUser(
       );
     } catch (jobError) {
       console.error("Background embedding job failed:", jobError);
-      if (isCreditLimitError(jobError)) break;
+      const noteId = String(note.id);
+      const content = String(note.content || "");
+      if (isCreditLimitError(jobError)) {
+        // Stays pending so it is picked up again once credits are available.
+        await setEmbeddingStatus(supabase, userId, noteId, content, "pending", "credit_limit");
+        break;
+      }
+      // Failed notes are retried only when the user asks, so a note that
+      // always fails does not burn API calls on every request.
+      await setEmbeddingStatus(supabase, userId, noteId, content, "failed", "error");
     }
   }
 }
@@ -408,7 +449,13 @@ export async function updateNote(formData: FormData) {
     // 4. Update immediately, then re-index in the background queue.
     const { error } = await supabase
       .from("notes")
-      .update({ content, embedding: null, tags })
+      .update({
+        content,
+        embedding: null,
+        embedding_status: "pending",
+        embedding_error: null,
+        tags,
+      })
       .eq("id", noteId);
 
     if (error) throw error;
@@ -692,6 +739,36 @@ export async function deleteNote(formData: FormData) {
     .eq("user_id", user.id);
 
   if (error) return { error: error.message };
+  revalidatePath("/dashboard/notes");
+  return { success: true };
+}
+
+// 5b. Retry indexing a note whose embedding failed
+export async function retryNoteIndexing(noteId: string) {
+  if (typeof noteId !== "string" || !noteId) return { error: "Missing note id" };
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Unauthorized" };
+
+  const { data, error } = await supabase
+    .from("notes")
+    .update({ embedding_status: "pending", embedding_error: null })
+    .eq("id", noteId)
+    .eq("user_id", user.id)
+    .is("embedding", null)
+    .select("id");
+
+  if (error) {
+    console.error("retryNoteIndexing:", error.message);
+    return { error: "Could not retry indexing. Please try again." };
+  }
+  if (!data || data.length === 0) return { error: "Note is already indexed." };
+
+  scheduleEmbeddingDrain(supabase, user.id, BACKGROUND_EMBED_BATCH_SIZE);
+  revalidatePath(`/dashboard/notes/${noteId}`);
   revalidatePath("/dashboard/notes");
   return { success: true };
 }

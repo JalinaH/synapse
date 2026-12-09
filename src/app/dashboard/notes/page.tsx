@@ -4,6 +4,7 @@ import { Plus, Calendar, ArrowRight, ChevronLeft, ChevronRight } from "lucide-re
 import { getTierConfig } from "@/lib/tiers";
 import { TagFilterBar } from "@/components/notes/tag-filter-bar";
 import { ImportExportPanel } from "@/components/notes/import-export-panel";
+import { IndexingBadge } from "@/components/notes/indexing-status";
 
 const PAGE_SIZE = 12;
 
@@ -70,7 +71,9 @@ export default async function NotesLibraryPage({
   // deliberately not selected: it is ~15 KB per note and never shown.
   let notesQuery = supabase
     .from("notes")
-    .select("id, content, tags, created_at", { count: "exact" })
+    .select("id, content, tags, created_at, embedding_status, embedding_error", {
+      count: "exact",
+    })
     .order("created_at", { ascending: false })
     .range(from, to);
 
@@ -179,6 +182,10 @@ export default async function NotesLibraryPage({
               <div className="flex items-center gap-2 text-xs text-muted">
                 <Calendar size={12} />
                 {new Date(note.created_at).toLocaleDateString()}
+                <IndexingBadge
+                  status={note.embedding_status}
+                  error={note.embedding_error}
+                />
               </div>
               <span className="text-emerald-500 opacity-0 group-hover:opacity-100 transition-opacity transform -translate-x-2.5 group-hover:translate-x-0 duration-200">
                 <ArrowRight size={16} />

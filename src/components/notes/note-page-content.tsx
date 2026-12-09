@@ -4,12 +4,15 @@ import Link from "next/link";
 import { ArrowLeft, Sparkles } from "lucide-react";
 import { useTheme } from "@/components/theme-provider";
 import { NoteEditor } from "@/components/notes/note-editor";
+import { IndexingStatus, type EmbeddingStatus } from "@/components/notes/indexing-status";
 
 interface Note {
   id: string;
   content: string;
   created_at: string;
   tags?: string[] | null;
+  embedding_status?: EmbeddingStatus | null;
+  embedding_error?: string | null;
 }
 
 interface RelatedNote {
@@ -58,6 +61,12 @@ export function NotePageContent({
         >
           <ArrowLeft size={16} /> Back to Dashboard
         </Link>
+
+        <IndexingStatus
+          noteId={note.id}
+          status={note.embedding_status}
+          error={note.embedding_error}
+        />
 
         {/* We pass the note data to the Client Component */}
         <NoteEditor note={note} maxChars={maxChars} highlightText={highlightText} />
