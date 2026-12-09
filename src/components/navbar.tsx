@@ -11,7 +11,7 @@ import {
   Moon,
   User,
 } from "lucide-react";
-import { signOut } from "@/app/actions";
+import { SignOutForm } from "@/components/sign-out-form";
 import { useTheme } from "@/components/theme-provider";
 
 const navItems = [
@@ -106,7 +106,7 @@ export function Navbar() {
           >
             {isDark ? <Sun size={18} /> : <Moon size={18} />}
           </button>
-          <form action={signOut}>
+          <SignOutForm>
             <button
               type="submit"
               className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-colors ${
@@ -118,7 +118,7 @@ export function Navbar() {
               <LogOut size={18} />
               Sign Out
             </button>
-          </form>
+          </SignOutForm>
         </div>
       </div>
     </nav>

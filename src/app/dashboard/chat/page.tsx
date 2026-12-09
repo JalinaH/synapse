@@ -18,6 +18,11 @@ import {
 import Markdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import { useTheme } from "@/components/theme-provider";
+import { createClient } from "@/lib/supabase/client";
+import {
+  getChatStorageKeys,
+  removeLegacyChatStorage,
+} from "@/lib/chat-storage";
 
 interface Source {
   id: string;
@@ -44,8 +49,6 @@ type Thread = {
   messages: Message[];
 };
 
-const CHAT_STORAGE_KEY = "synapse-chat-threads-v1";
-const ACTIVE_THREAD_STORAGE_KEY = "synapse-chat-active-thread-v1";
 const DEFAULT_THREAD_TITLE = "New thread";
 const WELCOME_MESSAGE =
   "Hello! I am your second brain. Ask me anything about your notes.";
@@ -200,9 +203,9 @@ function parseThread(value: unknown): Thread | null {
   };
 }
 
-function loadThreadsFromStorage() {
+function loadThreadsFromStorage(storageKey: string) {
   try {
-    const raw = window.localStorage.getItem(CHAT_STORAGE_KEY);
+    const raw = window.localStorage.getItem(storageKey);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -218,6 +221,7 @@ export default function ChatPage() {
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
+  const [userId, setUserId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const { theme } = useTheme();
   const isDark = theme === "dark";
@@ -230,47 +234,67 @@ export default function ChatPage() {
   const activeMessages = activeThread?.messages || [];
 
   useEffect(() => {
-    const loadedThreads = loadThreadsFromStorage();
-    let storedActiveThreadId: string | null = null;
-    try {
-      storedActiveThreadId = window.localStorage.getItem(
-        ACTIVE_THREAD_STORAGE_KEY,
-      );
-    } catch {
-      // localStorage may be unavailable (private browsing, storage disabled)
-    }
+    let isActive = true;
+    removeLegacyChatStorage();
 
-    if (loadedThreads.length === 0) {
-      const firstThread = createThread();
-      setThreads([firstThread]);
-      setActiveThreadId(firstThread.id);
-      setIsHydrated(true);
-      return;
-    }
+    createClient()
+      .auth.getSession()
+      .then(({ data: { session } }) => {
+        if (!isActive) return;
+        const currentUserId = session?.user.id ?? null;
+        const loadedThreads = currentUserId
+          ? loadThreadsFromStorage(getChatStorageKeys(currentUserId).threads)
+          : [];
 
-    setThreads(loadedThreads);
-    setActiveThreadId(
-      storedActiveThreadId &&
-        loadedThreads.some((thread) => thread.id === storedActiveThreadId)
-        ? storedActiveThreadId
-        : loadedThreads[0].id,
-    );
-    setIsHydrated(true);
+        let storedActiveThreadId: string | null = null;
+        if (currentUserId) {
+          try {
+            storedActiveThreadId = window.localStorage.getItem(
+              getChatStorageKeys(currentUserId).activeThread,
+            );
+          } catch {
+            // localStorage may be unavailable (private browsing, storage disabled)
+          }
+        }
+
+        setUserId(currentUserId);
+
+        if (loadedThreads.length === 0) {
+          const firstThread = createThread();
+          setThreads([firstThread]);
+          setActiveThreadId(firstThread.id);
+        } else {
+          setThreads(loadedThreads);
+          setActiveThreadId(
+            storedActiveThreadId &&
+              loadedThreads.some((thread) => thread.id === storedActiveThreadId)
+              ? storedActiveThreadId
+              : loadedThreads[0].id,
+          );
+        }
+        setIsHydrated(true);
+      });
+
+    return () => {
+      isActive = false;
+    };
   }, []);
 
   useEffect(() => {
-    if (!isHydrated) return;
+    // Without a known user there is no safe key, so nothing is persisted.
+    if (!isHydrated || !userId) return;
+    const keys = getChatStorageKeys(userId);
     try {
-      window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(threads));
+      window.localStorage.setItem(keys.threads, JSON.stringify(threads));
       if (activeThreadId) {
-        window.localStorage.setItem(ACTIVE_THREAD_STORAGE_KEY, activeThreadId);
+        window.localStorage.setItem(keys.activeThread, activeThreadId);
       } else {
-        window.localStorage.removeItem(ACTIVE_THREAD_STORAGE_KEY);
+        window.localStorage.removeItem(keys.activeThread);
       }
     } catch {
       // localStorage may be full or unavailable
     }
-  }, [threads, activeThreadId, isHydrated]);
+  }, [threads, activeThreadId, isHydrated, userId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });

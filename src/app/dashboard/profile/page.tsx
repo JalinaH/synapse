@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
-import { updateProfile, signOut } from "@/app/actions";
+import { updateProfile } from "@/app/actions";
+import { SignOutForm } from "@/components/sign-out-form";
 import { SubscriptionCard } from "@/components/subscription-card";
 import { User, Mail, Calendar, Save, LogOut, ShieldCheck } from "lucide-react";
 
@@ -150,11 +151,11 @@ export default async function ProfilePage() {
                 Sign out of your account on this device. Your data will remain
                 safe.
               </p>
-              <form action={signOut}>
+              <SignOutForm>
                 <button className="whitespace-nowrap bg-(--surface) text-red-500 border border-red-500/20 px-5 py-2 rounded-lg hover:bg-red-500/10 transition flex items-center gap-2 text-sm font-medium shadow-sm">
                   <LogOut size={16} /> Sign Out
                 </button>
-              </form>
+              </SignOutForm>
             </div>
           </section>
         </div>
