@@ -15,6 +15,22 @@ function normalizeTag(value: string) {
     .toLowerCase();
 }
 
+type ServerSupabase = Awaited<ReturnType<typeof createClient>>;
+
+// Distinct tags via the user_note_tags RPC. Falls back to reading the tags
+// column (capped at 1,000 rows by PostgREST) if the migration is not applied.
+async function loadDistinctTags(supabase: ServerSupabase): Promise<string[]> {
+  const { data, error } = await supabase.rpc("user_note_tags");
+  if (!error && Array.isArray(data)) {
+    return (data as { tag: string | null }[])
+      .map((row) => row.tag || "")
+      .filter(Boolean);
+  }
+
+  const { data: rows } = await supabase.from("notes").select("tags");
+  return (rows || []).flatMap((row) => (row.tags as string[] | null) || []);
+}
+
 export default async function NotesLibraryPage({
   searchParams,
 }: {
@@ -45,13 +61,16 @@ export default async function NotesLibraryPage({
   const from = (page - 1) * PAGE_SIZE;
   const to = from + PAGE_SIZE - 1;
 
-  // Lightweight query for all tags + total count
-  const tagsQuery = supabase.from("notes").select("tags");
+  // Total note count without downloading rows.
+  const countQuery = supabase
+    .from("notes")
+    .select("id", { count: "exact", head: true });
 
-  // Paginated query for the current page of notes
+  // Paginated query for the current page of notes. The embedding column is
+  // deliberately not selected: it is ~15 KB per note and never shown.
   let notesQuery = supabase
     .from("notes")
-    .select("*", { count: "exact" })
+    .select("id, content, tags, created_at", { count: "exact" })
     .order("created_at", { ascending: false })
     .range(from, to);
 
@@ -59,18 +78,14 @@ export default async function NotesLibraryPage({
     notesQuery = notesQuery.contains("tags", selectedTags);
   }
 
-  const [{ data: tagRows }, { data: notes, count: filteredCount }] =
-    await Promise.all([tagsQuery, notesQuery]);
+  const [{ count: totalCount }, { data: notes, count: filteredCount }, tagList] =
+    await Promise.all([countQuery, notesQuery, loadDistinctTags(supabase)]);
 
   const allTags = Array.from(
-    new Set(
-      tagRows
-        ?.flatMap((row) => row.tags || [])
-        .map((tag: string) => normalizeTag(tag)) || [],
-    ),
+    new Set(tagList.map((tag) => normalizeTag(tag)).filter(Boolean)),
   ).sort();
 
-  const notesCount = tagRows?.length || 0;
+  const notesCount = totalCount ?? 0;
   const totalFiltered = filteredCount ?? 0;
   const totalPages = Math.max(1, Math.ceil(totalFiltered / PAGE_SIZE));
   const { notes: notesLimit } = getTierConfig(profile?.tier);
