@@ -9,6 +9,8 @@ import { getTierConfig } from "@/lib/tiers";
 import { authLimiter, chatLimiter, embeddingLimiter } from "@/lib/rate-limit";
 import { after } from "next/server";
 import { headers } from "next/headers";
+import { UserFacingError, toUserMessage } from "@/lib/errors";
+import { getSiteUrl } from "@/lib/site-url";
 import {
   extractEmbedding,
   normalizeTags,
@@ -195,7 +197,7 @@ async function assertCreditsAvailable(
   const { limit, normalizedUsage } = resolveCreditState(profile, new Date());
 
   if (normalizedUsage >= limit) {
-    throw new Error(
+    throw new UserFacingError(
       `Monthly AI credit limit (${limit}) reached. Upgrade plan.`,
     );
   }
@@ -249,7 +251,7 @@ async function checkNoteLimit(supabase: SupabaseClient, userId: string) {
     .eq("user_id", userId);
 
   if ((count || 0) >= limit) {
-    throw new Error(`Storage full! ${tier} plan limit is ${limit} notes.`);
+    throw new UserFacingError(`Storage full! ${tier} plan limit is ${limit} notes.`);
   }
 }
 
@@ -268,7 +270,7 @@ async function checkCharLimit(
   const { tier, maxChars: limit } = getTierConfig(profile?.tier);
 
   if (content.length > limit) {
-    throw new Error(`Note too long! ${tier} limit is ${limit} characters.`);
+    throw new UserFacingError(`Note too long! ${tier} limit is ${limit} characters.`);
   }
 }
 
@@ -311,7 +313,7 @@ export async function addNote(formData: FormData) {
     return { success: true };
   } catch (err) {
     return {
-      error: err instanceof Error ? err.message : "Failed to save note",
+      error: toUserMessage(err, "Failed to save note. Please try again.", "addNote"),
     };
   }
 }
@@ -419,7 +421,9 @@ export async function updateNote(formData: FormData) {
     revalidatePath("/dashboard/notes");
     return { success: true };
   } catch (err) {
-    return { error: err instanceof Error ? err.message : "Update failed" };
+    return {
+      error: toUserMessage(err, "Update failed. Please try again.", "updateNote"),
+    };
   }
 }
 
@@ -691,7 +695,10 @@ export async function deleteNote(formData: FormData) {
     .eq("id", noteId)
     .eq("user_id", user.id);
 
-  if (error) return { error: error.message };
+  if (error) {
+    console.error("deleteNote:", error.message);
+    return { error: "Could not delete the note. Please try again." };
+  }
   revalidatePath("/dashboard/notes");
   return { success: true };
 }
@@ -717,7 +724,10 @@ export async function exportNotes() {
       .order("created_at", { ascending: false })
       .range(from, from + BATCH_SIZE - 1);
 
-    if (error) return { error: error.message };
+    if (error) {
+      console.error("exportNotes:", error.message);
+      return { error: "Could not export your notes. Please try again." };
+    }
     if (!data || data.length === 0) break;
 
     allNotes.push(...data);
@@ -790,7 +800,10 @@ export async function importNotes(formData: FormData) {
     .eq("id", user.id)
     .single();
 
-  if (profileError) return { error: profileError.message };
+  if (profileError) {
+    console.error("importNotes profile:", profileError.message);
+    return { error: "Could not import notes. Please try again." };
+  }
   if (!profile) return { error: "Profile not found" };
 
   const { maxChars, notes: noteLimit } = getTierConfig(profile.tier);
@@ -830,7 +843,7 @@ export async function importNotes(formData: FormData) {
   try {
     notesToInsert = cleanedNotes.map((note) => {
       if (note.content.length > maxChars) {
-        throw new Error(`Note too long. Max length is ${maxChars} characters.`);
+        throw new UserFacingError(`Note too long. Max length is ${maxChars} characters.`);
       }
 
       return {
@@ -842,7 +855,7 @@ export async function importNotes(formData: FormData) {
     });
   } catch (err) {
     return {
-      error: err instanceof Error ? err.message : "Import failed",
+      error: toUserMessage(err, "Import failed. Please try again.", "importNotes"),
       imported: 0,
     };
   }
@@ -853,7 +866,7 @@ export async function importNotes(formData: FormData) {
 
   if (insertError) {
     return {
-      error: insertError.message,
+      error: toUserMessage(insertError, "Could not import notes. Please try again.", "importNotes"),
       imported: 0,
     };
   }
@@ -883,16 +896,13 @@ export async function signUp(formData: FormData) {
   const password = formData.get("password") as string;
   const firstName = formData.get("firstName") as string;
   const lastName = formData.get("lastName") as string;
-  const origin = (await import("next/headers"))
-    .headers()
-    .then((h) => h.get("origin"));
 
   const supabase = await createClient();
   const { error } = await supabase.auth.signUp({
     email,
     password,
     options: {
-      emailRedirectTo: `${await origin}/auth/callback`,
+      emailRedirectTo: `${getSiteUrl()}/auth/callback`,
       data: { first_name: firstName, last_name: lastName },
     },
   });
