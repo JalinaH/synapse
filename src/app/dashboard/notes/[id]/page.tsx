@@ -58,7 +58,9 @@ export default async function NotePage({
   // 1. Fetch the Main Note
   const { data: noteRow } = await supabase
     .from("notes")
-    .select("id, content, tags, created_at, embedding")
+    .select(
+      "id, content, tags, created_at, embedding, embedding_status, embedding_error",
+    )
     .eq("id", id)
     .eq("user_id", user.id)
     .maybeSingle();
