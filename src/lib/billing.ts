@@ -52,11 +52,3 @@ export function resolveTierFromSubscription(
   if (!isActiveSubscriptionStatus(status)) return "free";
   return getTierForPriceId(priceId, env) ?? "free";
 }
-
-/** Public base URL for Stripe redirect URLs. */
-export function getAppBaseUrl(env: PriceEnv = process.env) {
-  const raw = env.NEXT_PUBLIC_SITE_URL?.trim() || env.VERCEL_URL?.trim();
-  if (!raw) return "http://localhost:3000";
-  const trimmed = raw.replace(/\/+$/, "");
-  return /^https?:\/\//.test(trimmed) ? trimmed : `https://${trimmed}`;
-}

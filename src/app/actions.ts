@@ -9,6 +9,8 @@ import { getTierConfig } from "@/lib/tiers";
 import { authLimiter, chatLimiter, embeddingLimiter } from "@/lib/rate-limit";
 import { after } from "next/server";
 import { headers } from "next/headers";
+import { UserFacingError, toUserMessage } from "@/lib/errors";
+import { getSiteUrl } from "@/lib/site-url";
 import {
   extractEmbedding,
   normalizeTags,
@@ -25,6 +27,7 @@ import {
   MAX_CHAT_HISTORY_CHARS,
   type SourceNote,
   type KeywordCandidateNote,
+  type CitationSource,
 } from "@/lib/helpers";
 
 // Initialize Gemini Client
@@ -76,6 +79,30 @@ function isCreditLimitError(error: unknown) {
   return error.message.includes("Monthly AI credit limit");
 }
 
+type EmbeddingStatus = "pending" | "indexed" | "failed";
+type EmbeddingErrorCode = "credit_limit" | "empty" | "error";
+
+// Records why a note is not indexed, but only if it has not been edited or
+// indexed in the meantime.
+async function setEmbeddingStatus(
+  supabase: SupabaseClient,
+  userId: string,
+  noteId: string,
+  content: string,
+  status: EmbeddingStatus,
+  errorCode: EmbeddingErrorCode | null,
+) {
+  const { error } = await supabase
+    .from("notes")
+    .update({ embedding_status: status, embedding_error: errorCode })
+    .eq("id", noteId)
+    .eq("user_id", userId)
+    .eq("content", content)
+    .is("embedding", null);
+
+  if (error) console.error("Failed to record embedding status:", error.message);
+}
+
 async function processSinglePendingEmbedding(
   supabase: SupabaseClient,
   userId: string,
@@ -83,7 +110,11 @@ async function processSinglePendingEmbedding(
   content: string,
 ) {
   const normalizedContent = content.trim();
-  if (!normalizedContent) return false;
+  if (!normalizedContent) {
+    // Nothing to embed; mark it so it stops occupying the front of the queue.
+    await setEmbeddingStatus(supabase, userId, noteId, content, "failed", "empty");
+    return false;
+  }
 
   // Reserve credit atomically BEFORE doing expensive API work.
   const creditEntryId = await checkCredits(supabase, "embedding");
@@ -109,7 +140,11 @@ async function processSinglePendingEmbedding(
   // Update only if content still matches and embedding is still pending.
   const { data: updatedRows, error: updateError } = await supabase
     .from("notes")
-    .update({ embedding: vector })
+    .update({
+      embedding: vector,
+      embedding_status: "indexed",
+      embedding_error: null,
+    })
     .eq("id", noteId)
     .eq("user_id", userId)
     .eq("content", content)
@@ -141,7 +176,7 @@ async function processPendingEmbeddingsForUser(
     .from("notes")
     .select("id, content")
     .eq("user_id", userId)
-    .is("embedding", null)
+    .eq("embedding_status", "pending")
     .order("created_at", { ascending: true })
     .limit(maxJobs);
 
@@ -158,7 +193,16 @@ async function processPendingEmbeddingsForUser(
       );
     } catch (jobError) {
       console.error("Background embedding job failed:", jobError);
-      if (isCreditLimitError(jobError)) break;
+      const noteId = String(note.id);
+      const content = String(note.content || "");
+      if (isCreditLimitError(jobError)) {
+        // Stays pending so it is picked up again once credits are available.
+        await setEmbeddingStatus(supabase, userId, noteId, content, "pending", "credit_limit");
+        break;
+      }
+      // Failed notes are retried only when the user asks, so a note that
+      // always fails does not burn API calls on every request.
+      await setEmbeddingStatus(supabase, userId, noteId, content, "failed", "error");
     }
   }
 }
@@ -195,7 +239,7 @@ async function assertCreditsAvailable(
   const { limit, normalizedUsage } = resolveCreditState(profile, new Date());
 
   if (normalizedUsage >= limit) {
-    throw new Error(
+    throw new UserFacingError(
       `Monthly AI credit limit (${limit}) reached. Upgrade plan.`,
     );
   }
@@ -249,7 +293,7 @@ async function checkNoteLimit(supabase: SupabaseClient, userId: string) {
     .eq("user_id", userId);
 
   if ((count || 0) >= limit) {
-    throw new Error(`Storage full! ${tier} plan limit is ${limit} notes.`);
+    throw new UserFacingError(`Storage full! ${tier} plan limit is ${limit} notes.`);
   }
 }
 
@@ -268,7 +312,7 @@ async function checkCharLimit(
   const { tier, maxChars: limit } = getTierConfig(profile?.tier);
 
   if (content.length > limit) {
-    throw new Error(`Note too long! ${tier} limit is ${limit} characters.`);
+    throw new UserFacingError(`Note too long! ${tier} limit is ${limit} characters.`);
   }
 }
 
@@ -311,7 +355,7 @@ export async function addNote(formData: FormData) {
     return { success: true };
   } catch (err) {
     return {
-      error: err instanceof Error ? err.message : "Failed to save note",
+      error: toUserMessage(err, "Failed to save note. Please try again.", "addNote"),
     };
   }
 }
@@ -408,7 +452,13 @@ export async function updateNote(formData: FormData) {
     // 4. Update immediately, then re-index in the background queue.
     const { error } = await supabase
       .from("notes")
-      .update({ content, embedding: null, tags })
+      .update({
+        content,
+        embedding: null,
+        embedding_status: "pending",
+        embedding_error: null,
+        tags,
+      })
       .eq("id", noteId);
 
     if (error) throw error;
@@ -419,28 +469,51 @@ export async function updateNote(formData: FormData) {
     revalidatePath("/dashboard/notes");
     return { success: true };
   } catch (err) {
-    return { error: err instanceof Error ? err.message : "Update failed" };
+    return {
+      error: toUserMessage(err, "Update failed. Please try again.", "updateNote"),
+    };
   }
 }
 
 // 4. Chat Action (RAG)
+export type ChatResult = {
+  answer: string;
+  sources: CitationSource[];
+  /** Set when the request failed. Shown as an error, never as an answer. */
+  error?: string;
+};
+
+const EMPTY_ANSWER_ERROR = "The AI returned an empty response.";
+
+function requireAnswerText(text: string | undefined) {
+  const answer = text?.trim();
+  if (!answer) throw new Error(EMPTY_ANSWER_ERROR);
+  return answer;
+}
+
+function chatError(error: string): ChatResult {
+  return { answer: "", sources: [], error };
+}
+
 export async function chatWithBrain(
   history: { role: string; content: string }[],
   userQuestion: string,
-) {
+): Promise<ChatResult> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return { answer: "Please log in.", sources: [] };
+  if (!user) return chatError("Please log in.");
   if (!chatLimiter.check(user.id))
-    return { answer: "You're sending messages too quickly. Please slow down.", sources: [] };
+    return chatError("You're sending messages too quickly. Please slow down.");
   scheduleEmbeddingDrain(supabase, user.id, 2);
+
+  let creditEntryId: string | null = null;
 
   try {
     // 1. Reserve credit atomically BEFORE doing any work.
     //    Prevents concurrent requests from bypassing limits.
-    const creditEntryId = await checkCredits(supabase, "chat");
+    creditEntryId = await checkCredits(supabase, "chat");
     const chatHistoryContext = buildHistoryContext(
       history,
       MAX_CHAT_HISTORY_MESSAGES,
@@ -490,7 +563,7 @@ export async function chatWithBrain(
       });
 
       return {
-        answer: response.text || "",
+        answer: requireAnswerText(response.text),
         sources: buildCitationSources(
           (notes as SourceNote[] | null | undefined) || [],
           userQuestion,
@@ -574,7 +647,7 @@ export async function chatWithBrain(
       });
 
       return {
-        answer: response.text || "",
+        answer: requireAnswerText(response.text),
         sources: buildCitationSources(
           mergedNotes as SourceNote[],
           userQuestion,
@@ -650,18 +723,24 @@ export async function chatWithBrain(
     });
 
     return {
-      answer: response.text || "",
+      answer: requireAnswerText(response.text),
       sources: buildCitationSources(
         (relatedNotes as SourceNote[] | null | undefined) || [],
         userQuestion,
       ),
     };
   } catch (err) {
-    console.error(err);
-    return {
-      answer: err instanceof Error ? err.message : "I ran into a problem.",
-      sources: [],
-    };
+    console.error("Chat failed:", err);
+
+    // The user should not pay for a failed answer.
+    if (creditEntryId) await refundCredit(supabase, creditEntryId);
+
+    if (isCreditLimitError(err)) {
+      return chatError((err as Error).message);
+    }
+    return chatError(
+      "I ran into a problem answering that. Your credit was not charged. Please try again.",
+    );
   }
 }
 
@@ -691,7 +770,40 @@ export async function deleteNote(formData: FormData) {
     .eq("id", noteId)
     .eq("user_id", user.id);
 
-  if (error) return { error: error.message };
+  if (error) {
+    console.error("deleteNote:", error.message);
+    return { error: "Could not delete the note. Please try again." };
+  }
+  revalidatePath("/dashboard/notes");
+  return { success: true };
+}
+
+// 5b. Retry indexing a note whose embedding failed
+export async function retryNoteIndexing(noteId: string) {
+  if (typeof noteId !== "string" || !noteId) return { error: "Missing note id" };
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Unauthorized" };
+
+  const { data, error } = await supabase
+    .from("notes")
+    .update({ embedding_status: "pending", embedding_error: null })
+    .eq("id", noteId)
+    .eq("user_id", user.id)
+    .is("embedding", null)
+    .select("id");
+
+  if (error) {
+    console.error("retryNoteIndexing:", error.message);
+    return { error: "Could not retry indexing. Please try again." };
+  }
+  if (!data || data.length === 0) return { error: "Note is already indexed." };
+
+  scheduleEmbeddingDrain(supabase, user.id, BACKGROUND_EMBED_BATCH_SIZE);
+  revalidatePath(`/dashboard/notes/${noteId}`);
   revalidatePath("/dashboard/notes");
   return { success: true };
 }
@@ -717,7 +829,10 @@ export async function exportNotes() {
       .order("created_at", { ascending: false })
       .range(from, from + BATCH_SIZE - 1);
 
-    if (error) return { error: error.message };
+    if (error) {
+      console.error("exportNotes:", error.message);
+      return { error: "Could not export your notes. Please try again." };
+    }
     if (!data || data.length === 0) break;
 
     allNotes.push(...data);
@@ -790,7 +905,10 @@ export async function importNotes(formData: FormData) {
     .eq("id", user.id)
     .single();
 
-  if (profileError) return { error: profileError.message };
+  if (profileError) {
+    console.error("importNotes profile:", profileError.message);
+    return { error: "Could not import notes. Please try again." };
+  }
   if (!profile) return { error: "Profile not found" };
 
   const { maxChars, notes: noteLimit } = getTierConfig(profile.tier);
@@ -830,7 +948,7 @@ export async function importNotes(formData: FormData) {
   try {
     notesToInsert = cleanedNotes.map((note) => {
       if (note.content.length > maxChars) {
-        throw new Error(`Note too long. Max length is ${maxChars} characters.`);
+        throw new UserFacingError(`Note too long. Max length is ${maxChars} characters.`);
       }
 
       return {
@@ -842,7 +960,7 @@ export async function importNotes(formData: FormData) {
     });
   } catch (err) {
     return {
-      error: err instanceof Error ? err.message : "Import failed",
+      error: toUserMessage(err, "Import failed. Please try again.", "importNotes"),
       imported: 0,
     };
   }
@@ -853,7 +971,7 @@ export async function importNotes(formData: FormData) {
 
   if (insertError) {
     return {
-      error: insertError.message,
+      error: toUserMessage(insertError, "Could not import notes. Please try again.", "importNotes"),
       imported: 0,
     };
   }
@@ -883,16 +1001,13 @@ export async function signUp(formData: FormData) {
   const password = formData.get("password") as string;
   const firstName = formData.get("firstName") as string;
   const lastName = formData.get("lastName") as string;
-  const origin = (await import("next/headers"))
-    .headers()
-    .then((h) => h.get("origin"));
 
   const supabase = await createClient();
   const { error } = await supabase.auth.signUp({
     email,
     password,
     options: {
-      emailRedirectTo: `${await origin}/auth/callback`,
+      emailRedirectTo: `${getSiteUrl()}/auth/callback`,
       data: { first_name: firstName, last_name: lastName },
     },
   });

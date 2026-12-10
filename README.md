@@ -47,6 +47,7 @@ NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
 GEMINI_API_KEY=your_gemini_api_key
 GEMINI_EMBEDDING_MODEL=gemini-embedding-001
+NEXT_PUBLIC_SITE_URL=http://localhost:3000
 ```
 
 3. Start the dev server.
@@ -65,6 +66,7 @@ pnpm dev
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Yes      | Supabase anon public key.                                     |
 | `GEMINI_API_KEY`                | Yes      | API key used for chat and embeddings.                         |
 | `GEMINI_EMBEDDING_MODEL`        | No       | Embedding model override. Defaults to `gemini-embedding-001`. |
+| `NEXT_PUBLIC_SITE_URL`          | Yes (production) | Public base URL used in confirmation-email links, e.g. `https://synapse.example.com`. Falls back to `VERCEL_URL`, then `http://localhost:3000`. |
 | `STRIPE_SECRET_KEY`             | For billing | Stripe secret key (`sk_test_…` in test mode).              |
 | `STRIPE_WEBHOOK_SECRET`         | For billing | Signing secret of the webhook endpoint (`whsec_…`).        |
 | `STRIPE_PRICE_PRO`              | For billing | Stripe price id of the monthly Pro plan.                   |

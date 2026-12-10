@@ -4,8 +4,8 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getStripe, isBillingConfigured } from "@/lib/stripe";
+import { getSiteUrl } from "@/lib/site-url";
 import {
-  getAppBaseUrl,
   getPriceIdForTier,
   isActiveSubscriptionStatus,
   isPaidTier,
@@ -47,7 +47,7 @@ async function loadBillingProfile(userId: string) {
 async function createPortalUrl(customerId: string) {
   const session = await getStripe().billingPortal.sessions.create({
     customer: customerId,
-    return_url: `${getAppBaseUrl()}/dashboard/profile`,
+    return_url: `${getSiteUrl()}/dashboard/profile`,
   });
   return session.url;
 }
@@ -95,7 +95,7 @@ export async function startCheckout(formData: FormData) {
         if (error) throw new Error(error.message);
       }
 
-      const baseUrl = getAppBaseUrl();
+      const baseUrl = getSiteUrl();
       const session = await stripe.checkout.sessions.create({
         mode: "subscription",
         customer: customerId,

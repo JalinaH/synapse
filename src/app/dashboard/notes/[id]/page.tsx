@@ -56,19 +56,25 @@ export default async function NotePage({
   const { maxChars } = getTierConfig(profile?.tier);
 
   // 1. Fetch the Main Note
-  const { data: note } = await supabase
+  const { data: noteRow } = await supabase
     .from("notes")
-    .select("*")
+    .select(
+      "id, content, tags, created_at, embedding, embedding_status, embedding_error",
+    )
     .eq("id", id)
-    .single();
+    .eq("user_id", user.id)
+    .maybeSingle();
 
-  if (!note) {
+  if (!noteRow) {
     return (
       <div className="flex items-center justify-center min-h-[50vh]">
         <p className="text-gray-500">Note not found</p>
       </div>
     );
   }
+
+  // The embedding stays on the server; only display fields go to the client.
+  const { embedding, ...note } = noteRow;
 
   const outgoingIds = extractLinkedIds(note.content || "");
   const { data: outgoingLinks } =
@@ -94,9 +100,9 @@ export default async function NotePage({
 
   // 2. Find Related Notes (The AI "Second Brain" Magic)
   // We use the embedding of the CURRENT note to find others like it
-  const { data: relatedNotes } = note.embedding
+  const { data: relatedNotes } = embedding
     ? await supabase.rpc("match_notes", {
-        query_embedding: note.embedding, // Use this note's vector
+        query_embedding: embedding, // Use this note's vector
         match_threshold: 0.5, // 50% similarity or higher
         match_count: 4, // Top 4 matches
       })

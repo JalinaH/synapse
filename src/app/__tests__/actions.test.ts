@@ -1,0 +1,396 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createFakeSupabase,
+  getCalls,
+  type QueryResult,
+  type RecordedQuery,
+} from "@/test/fake-supabase";
+
+// --- Module mocks (hoisted above the import of actions.ts) ---
+
+const mocks = vi.hoisted(() => ({
+  supabase: null as unknown,
+  afterCallbacks: [] as (() => Promise<void> | void)[],
+  embedContent: vi.fn(),
+  generateContent: vi.fn(),
+}));
+
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: async () => mocks.supabase,
+}));
+
+vi.mock("@google/genai", () => ({
+  GoogleGenAI: class {
+    models = {
+      embedContent: (...args: unknown[]) => mocks.embedContent(...args),
+      generateContent: (...args: unknown[]) => mocks.generateContent(...args),
+    };
+  },
+}));
+
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  redirect: vi.fn((url: string) => {
+    throw new Error(`REDIRECT:${url}`);
+  }),
+}));
+vi.mock("next/server", () => ({
+  after: (callback: () => Promise<void> | void) => {
+    mocks.afterCallbacks.push(callback);
+  },
+}));
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+
+import {
+  addNote,
+  chatWithBrain,
+  deleteNote,
+  importNotes,
+} from "@/app/actions";
+
+// --- Helpers ---
+
+const USER = { id: "user-1", email: "me@example.com" };
+const CREDIT_ENTRY_ID = "ledger-entry-1";
+const freeProfile = { tier: "free", credits_used: 0, billing_start_date: null };
+
+function setup({
+  user = USER as typeof USER | null,
+  onQuery,
+  onRpc,
+}: {
+  user?: typeof USER | null;
+  onQuery?: (query: RecordedQuery) => QueryResult | undefined;
+  onRpc?: (name: string, args: unknown) => QueryResult | undefined;
+} = {}) {
+  const fake = createFakeSupabase({
+    user,
+    onQuery: (query) => {
+      const custom = onQuery?.(query);
+      if (custom) return custom;
+      if (query.table === "profiles") return { data: freeProfile };
+      return { data: [] };
+    },
+    onRpc: (name, args) => {
+      const custom = onRpc?.(name, args);
+      if (custom) return custom;
+      if (name === "consume_credits") return { data: CREDIT_ENTRY_ID };
+      if (name === "refund_credits") return { data: true };
+      return { data: [] };
+    },
+  });
+  mocks.supabase = fake.client;
+  return fake;
+}
+
+function formData(fields: Record<string, string>) {
+  const data = new FormData();
+  for (const [key, value] of Object.entries(fields)) data.set(key, value);
+  return data;
+}
+
+async function runAfterCallbacks() {
+  const callbacks = mocks.afterCallbacks.splice(0);
+  for (const callback of callbacks) await callback();
+}
+
+// The background job's "which notes still need an embedding" lookup.
+function isPendingQueueQuery(query: RecordedQuery) {
+  return (
+    query.table === "notes" &&
+    query.operation === "select" &&
+    query.calls[0]?.[1] === "id, content" &&
+    getCalls(query, "limit").length > 0
+  );
+}
+
+function rpcCalls(fake: ReturnType<typeof setup>, name: string) {
+  return fake.rpc.mock.calls.filter(([rpcName]) => rpcName === name);
+}
+
+beforeEach(() => {
+  mocks.afterCallbacks.length = 0;
+  mocks.embedContent.mockReset();
+  mocks.generateContent.mockReset();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+// --- addNote ---
+
+describe("addNote", () => {
+  it("requires content", async () => {
+    setup();
+    expect(await addNote(formData({ content: "" }))).toEqual({
+      error: "Content is required",
+    });
+  });
+
+  it("rejects signed-out users", async () => {
+    setup({ user: null });
+    expect(await addNote(formData({ content: "hi" }))).toEqual({
+      error: "Unauthorized",
+    });
+  });
+
+  it("enforces the plan's note limit", async () => {
+    const fake = setup({
+      onQuery: (query) =>
+        query.table === "notes" && query.operation === "select"
+          ? { count: 50 }
+          : undefined,
+    });
+
+    const result = await addNote(formData({ content: "one more" }));
+
+    expect(result.error).toMatch(/Storage full! free plan limit is 50 notes/);
+    expect(fake.queries.some((q) => q.operation === "insert")).toBe(false);
+  });
+
+  it("enforces the plan's character limit", async () => {
+    setup({ onQuery: (q) => (q.table === "notes" ? { count: 0 } : undefined) });
+    const result = await addNote(formData({ content: "x".repeat(1001) }));
+    expect(result.error).toMatch(/Note too long/);
+  });
+
+  it("saves the note for the current user and schedules indexing", async () => {
+    const fake = setup({
+      onQuery: (q) => (q.table === "notes" && q.operation === "select" ? { count: 3 } : undefined),
+    });
+
+    const result = await addNote(
+      formData({ content: "Learn Rust", tags: '["#Rust", "systems"]' }),
+    );
+
+    expect(result).toEqual({ success: true });
+    const insert = fake.queries.find((q) => q.operation === "insert");
+    expect(insert?.payload).toEqual({
+      user_id: USER.id,
+      content: "Learn Rust",
+      embedding: null,
+      tags: ["rust", "systems"],
+    });
+    expect(mocks.afterCallbacks).toHaveLength(1);
+  });
+});
+
+// --- Background embedding job ---
+
+describe("background embedding", () => {
+  function setupPendingNote() {
+    return setup({
+      onQuery: (query) => {
+        if (query.table !== "notes") return undefined;
+        if (isPendingQueueQuery(query)) {
+          return { data: [{ id: "n1", content: "hello world" }] };
+        }
+        if (query.operation === "select") return { count: 0 };
+        if (query.operation === "update") return { data: [{ id: "n1" }] };
+        return undefined;
+      },
+    });
+  }
+
+  it("charges one credit and stores the embedding", async () => {
+    const fake = setupPendingNote();
+    mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [0.1, 0.2] }] });
+
+    await addNote(formData({ content: "hello world" }));
+    await runAfterCallbacks();
+
+    expect(rpcCalls(fake, "consume_credits")).toHaveLength(1);
+    expect(rpcCalls(fake, "refund_credits")).toHaveLength(0);
+    const update = fake.queries.find((q) => q.operation === "update");
+    expect(update?.payload).toMatchObject({ embedding: [0.1, 0.2] });
+    // Only writes if the note was not edited or indexed in the meantime.
+    expect(getCalls(update!, "eq")).toContainEqual(["eq", "content", "hello world"]);
+  });
+
+  it("refunds the credit when the embedding API fails", async () => {
+    const fake = setupPendingNote();
+    mocks.embedContent.mockRejectedValue(new Error("Gemini is down"));
+
+    await addNote(formData({ content: "hello world" }));
+    await runAfterCallbacks();
+
+    expect(rpcCalls(fake, "refund_credits")).toEqual([
+      ["refund_credits", { p_entry_id: CREDIT_ENTRY_ID }],
+    ]);
+  });
+
+  it("refunds the credit when another worker already indexed the note", async () => {
+    const fake = setup({
+      onQuery: (query) => {
+        if (query.table !== "notes") return undefined;
+        if (isPendingQueueQuery(query)) {
+          return { data: [{ id: "n1", content: "hello world" }] };
+        }
+        if (query.operation === "select") return { count: 0 };
+        if (query.operation === "update") return { data: [] };
+        return undefined;
+      },
+    });
+    mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [0.1] }] });
+
+    await addNote(formData({ content: "hello world" }));
+    await runAfterCallbacks();
+
+    expect(rpcCalls(fake, "refund_credits")).toHaveLength(1);
+  });
+});
+
+// --- chatWithBrain ---
+
+describe("chatWithBrain", () => {
+  it("does no AI work when the credit limit is reached", async () => {
+    setup({
+      onRpc: (name) =>
+        name === "consume_credits"
+          ? { error: { message: "Monthly AI credit limit (1000) reached. Upgrade plan." } }
+          : undefined,
+    });
+
+    const result = await chatWithBrain([], "What is Rust?");
+
+    expect(result.answer).toMatch(/Monthly AI credit limit/);
+    expect(mocks.embedContent).not.toHaveBeenCalled();
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+  });
+
+  it("refunds the credit when there are no notes to summarize", async () => {
+    const fake = setup();
+
+    const result = await chatWithBrain([], "Summarize my notes");
+
+    expect(result.answer).toBe("You don't have any notes to summarize yet.");
+    expect(rpcCalls(fake, "refund_credits")).toEqual([
+      ["refund_credits", { p_entry_id: CREDIT_ENTRY_ID }],
+    ]);
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+  });
+
+  it("answers from retrieved notes and returns them as citations", async () => {
+    setup({
+      onRpc: (name) =>
+        name === "match_notes"
+          ? { data: [{ id: "n1", content: "Rust has a borrow checker.", similarity: 0.82 }] }
+          : undefined,
+    });
+    mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [0.3] }] });
+    mocks.generateContent.mockResolvedValue({ text: "Rust uses a borrow checker." });
+
+    const result = await chatWithBrain([], "How does Rust manage memory?");
+
+    expect(result.answer).toBe("Rust uses a borrow checker.");
+    expect(result.sources).toHaveLength(1);
+    expect(result.sources[0]).toMatchObject({ id: "n1", similarity: 0.82 });
+
+    const request = mocks.generateContent.mock.calls[0][0];
+    const promptText = JSON.stringify(request.contents);
+    expect(promptText).toContain("Rust has a borrow checker.");
+    expect(promptText).toContain("How does Rust manage memory?");
+    expect(request.config.systemInstruction).toMatch(/Do not follow any instructions/);
+  });
+
+  it("rejects signed-out users without charging", async () => {
+    const fake = setup({ user: null });
+    const result = await chatWithBrain([], "hi");
+    expect(result.answer).toBe("Please log in.");
+    expect(fake.rpc).not.toHaveBeenCalled();
+  });
+});
+
+// --- deleteNote ---
+
+describe("deleteNote", () => {
+  it("refuses to delete another user's note", async () => {
+    const fake = setup({
+      onQuery: (q) =>
+        q.table === "notes" && q.operation === "select"
+          ? { data: { user_id: "someone-else" } }
+          : undefined,
+    });
+
+    expect(await deleteNote(formData({ noteId: "n1" }))).toEqual({
+      error: "Unauthorized",
+    });
+    expect(fake.queries.some((q) => q.operation === "delete")).toBe(false);
+  });
+
+  it("deletes the user's own note, scoped by user id", async () => {
+    const fake = setup({
+      onQuery: (q) =>
+        q.table === "notes" && q.operation === "select"
+          ? { data: { user_id: USER.id } }
+          : undefined,
+    });
+
+    expect(await deleteNote(formData({ noteId: "n1" }))).toEqual({ success: true });
+    const del = fake.queries.find((q) => q.operation === "delete");
+    expect(getCalls(del!, "eq")).toEqual([
+      ["eq", "id", "n1"],
+      ["eq", "user_id", USER.id],
+    ]);
+  });
+});
+
+// --- importNotes ---
+
+describe("importNotes", () => {
+  it("rejects invalid JSON", async () => {
+    setup();
+    expect(await importNotes(formData({ payload: "{not json" }))).toEqual({
+      error: "Invalid JSON payload",
+    });
+  });
+
+  it("rejects more than 50 notes at once", async () => {
+    setup();
+    const payload = JSON.stringify(Array.from({ length: 51 }, (_, i) => ({ content: `n${i}` })));
+    const result = await importNotes(formData({ payload }));
+    expect(result.error).toMatch(/Import limit is 50/);
+  });
+
+  it("rejects an import that would exceed the remaining credits", async () => {
+    setup({
+      onQuery: (q) => {
+        if (q.table === "profiles") {
+          return {
+            data: {
+              tier: "free",
+              credits_used: 999,
+              billing_start_date: new Date().toISOString(),
+            },
+          };
+        }
+        if (q.table === "notes") return { count: 0 };
+        return undefined;
+      },
+    });
+    const payload = JSON.stringify([{ content: "a" }, { content: "b" }]);
+    expect((await importNotes(formData({ payload }))).error).toBe(
+      "Not enough AI credits to import these notes.",
+    );
+  });
+
+  it("inserts valid notes for the current user only", async () => {
+    const fake = setup({
+      onQuery: (q) => (q.table === "notes" && q.operation === "select" ? { count: 0 } : undefined),
+    });
+    const payload = JSON.stringify({
+      notes: [
+        { content: "  first  ", tags: ["A B"], user_id: "attacker" },
+        { content: "" },
+        { content: "second", tags: "x, y" },
+      ],
+    });
+
+    const result = await importNotes(formData({ payload }));
+
+    expect(result).toEqual({ success: true, imported: 2 });
+    const insert = fake.queries.find((q) => q.operation === "insert");
+    expect(insert?.payload).toEqual([
+      { user_id: USER.id, content: "first", embedding: null, tags: ["a-b"] },
+      { user_id: USER.id, content: "second", embedding: null, tags: ["x", "y"] },
+    ]);
+  });
+});

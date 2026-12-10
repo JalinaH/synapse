@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  getAppBaseUrl,
   getPriceIdForTier,
   getTierForPriceId,
   isActiveSubscriptionStatus,
@@ -54,15 +53,5 @@ describe("resolveTierFromSubscription", () => {
   it("exposes the active-status check", () => {
     expect(isActiveSubscriptionStatus("active")).toBe(true);
     expect(isActiveSubscriptionStatus(undefined)).toBe(false);
-  });
-});
-
-describe("getAppBaseUrl", () => {
-  it("prefers NEXT_PUBLIC_SITE_URL, then VERCEL_URL, then localhost", () => {
-    expect(getAppBaseUrl({ NEXT_PUBLIC_SITE_URL: "https://synapse.app/" })).toBe(
-      "https://synapse.app",
-    );
-    expect(getAppBaseUrl({ VERCEL_URL: "x.vercel.app" })).toBe("https://x.vercel.app");
-    expect(getAppBaseUrl({})).toBe("http://localhost:3000");
   });
 });
