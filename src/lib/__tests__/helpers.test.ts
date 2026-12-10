@@ -153,6 +153,19 @@ describe("isSummaryRequest", () => {
     expect(isSummaryRequest("What is React?")).toBe(false);
   });
 
+  it.each([
+    "What do my notes say about Rust?",
+    "Summarize my notes about Rust",
+    "Give me an overview on machine learning",
+    "Tell me everything regarding the Q3 launch",
+  ])("returns false when a topic is named: %s", (q) => {
+    expect(isSummaryRequest(q)).toBe(false);
+  });
+
+  it("returns true when the topic is everything", () => {
+    expect(isSummaryRequest("Give me a summary about everything")).toBe(true);
+  });
+
   it("returns false for empty string", () => {
     expect(isSummaryRequest("")).toBe(false);
     expect(isSummaryRequest("   ")).toBe(false);
@@ -173,13 +186,22 @@ describe("isSynthesisRequest", () => {
     "Across my notes, what themes emerge?",
     "Overall, what have I learned?",
     "Create a diet plan",
-    "Suggest a meal",
+    "I'm planning a trip",
   ])("returns true for: %s", (q) => {
     expect(isSynthesisRequest(q)).toBe(true);
   });
 
   it("returns false for regular questions", () => {
     expect(isSynthesisRequest("What is TypeScript?")).toBe(false);
+  });
+
+  it.each([
+    "Give me an explanation of closures",
+    "Which planet is largest?",
+    "Notes from my airplane trip",
+    "Suggest a meal",
+  ])("returns false for substring lookalikes: %s", (q) => {
+    expect(isSynthesisRequest(q)).toBe(false);
   });
 });
 
@@ -200,6 +222,18 @@ describe("buildSummaryContext", () => {
   it("skips empty content", () => {
     const notes = [{ content: "" }, { content: "  " }, { content: "Valid" }];
     expect(buildSummaryContext(notes, 1000)).toBe("Valid");
+  });
+
+  it("truncates a first note longer than the budget instead of returning nothing", () => {
+    const notes = [{ content: "A".repeat(30000) }, { content: "B" }];
+    const result = buildSummaryContext(notes, 20000);
+    expect(result).toBe("A".repeat(20000));
+  });
+
+  it("truncates the last note that fits partially", () => {
+    const notes = [{ content: "A".repeat(500) }, { content: "B".repeat(1000) }];
+    const result = buildSummaryContext(notes, 800);
+    expect(result).toBe(`${"A".repeat(500)}\n---\n${"B".repeat(300)}`);
   });
 });
 

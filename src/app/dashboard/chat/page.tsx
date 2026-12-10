@@ -39,6 +39,8 @@ type Message = {
   content: string;
   createdAt: string;
   sources?: Source[] | null;
+  /** Failed request; shown as an error and never sent back to the model. */
+  isError?: boolean;
 };
 
 type Thread = {
@@ -65,6 +67,7 @@ function createMessage(
   role: "user" | "assistant",
   content: string,
   sources: Source[] | null = null,
+  isError = false,
 ): Message {
   return {
     id: createId(),
@@ -72,7 +75,19 @@ function createMessage(
     content,
     createdAt: new Date().toISOString(),
     sources,
+    ...(isError ? { isError: true } : {}),
   };
+}
+
+// Only real exchanges go to the model: no welcome message, no errors.
+function buildHistoryForModel(messages: Message[]) {
+  return messages
+    .filter(
+      (message) =>
+        !message.isError &&
+        !(message.role === "assistant" && message.content === WELCOME_MESSAGE),
+    )
+    .map((message) => ({ role: message.role, content: message.content }));
 }
 
 function createThread(title = DEFAULT_THREAD_TITLE): Thread {
@@ -179,6 +194,7 @@ function parseMessage(value: unknown): Message | null {
     content,
     createdAt: parseDateOrNow(candidate.createdAt),
     sources: sources.length > 0 ? sources : null,
+    ...(candidate.isError === true ? { isError: true } : {}),
   };
 }
 
@@ -376,10 +392,7 @@ export default function ChatPage() {
 
     const question = input.trim();
     const threadId = activeThread.id;
-    const historyForModel = activeThread.messages.map((message) => ({
-      role: message.role,
-      content: message.content,
-    }));
+    const historyForModel = buildHistoryForModel(activeThread.messages);
     const userMessage = createMessage("user", question);
 
     setInput("");
@@ -406,12 +419,14 @@ export default function ChatPage() {
     );
 
     try {
-      const { answer, sources } = await chatWithBrain(historyForModel, question);
-      const assistantMessage = createMessage(
-        "assistant",
-        answer || "I couldn't generate a response.",
-        (sources as Source[] | null | undefined) || null,
-      );
+      const result = await chatWithBrain(historyForModel, question);
+      const assistantMessage = result.error
+        ? createMessage("assistant", result.error, null, true)
+        : createMessage(
+            "assistant",
+            result.answer || "I couldn't generate a response.",
+            result.sources.length > 0 ? result.sources : null,
+          );
 
       setThreads((prev) =>
         sortThreads(
@@ -429,7 +444,9 @@ export default function ChatPage() {
     } catch {
       const fallbackMessage = createMessage(
         "assistant",
-        "Sorry, I encountered an error accessing your brain.",
+        "Sorry, I couldn't reach the server. Please try again.",
+        null,
+        true,
       );
       setThreads((prev) =>
         sortThreads(
@@ -641,12 +658,17 @@ export default function ChatPage() {
               )}
 
               <div
+                role={msg.isError ? "alert" : undefined}
                 className={`max-w-[78%] rounded-2xl p-4 ${
                   msg.role === "user"
                     ? isDark
                       ? "bg-white text-black"
                       : "bg-black text-white"
-                    : isDark
+                    : msg.isError
+                      ? isDark
+                        ? "bg-red-950/40 border border-red-800 text-red-200"
+                        : "bg-red-50 border border-red-200 text-red-700"
+                      : isDark
                       ? "bg-neutral-800 border border-neutral-700"
                       : "bg-gray-50 border border-gray-200"
                 }`}
