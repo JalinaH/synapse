@@ -39,7 +39,7 @@
     "baseline-browser-mapping": "^2.11.8",
     "eslint": "^9",
     "eslint-config-next": "16.5.1",
-    "jsdom": "^31.2.0",
+    "jsdom": "^26.1.0",
     "tailwindcss": "^4",
     "typescript": "^6",
     "vitest": "^2.1.9"
