@@ -100,6 +100,63 @@ export type Database = {
         };
         Relationships: [];
       };
+      chat_threads: {
+        Row: {
+          id: string;
+          user_id: string;
+          title: string;
+          pinned: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id?: string;
+          title?: string;
+          pinned?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          title?: string;
+          pinned?: boolean;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      chat_messages: {
+        Row: {
+          id: string;
+          thread_id: string;
+          user_id: string;
+          role: "user" | "assistant";
+          content: string;
+          sources: Json | null;
+          is_error: boolean;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          thread_id: string;
+          user_id?: string;
+          role: "user" | "assistant";
+          content: string;
+          sources?: Json | null;
+          is_error?: boolean;
+          created_at?: string;
+        };
+        // Messages are immutable.
+        Update: never;
+        Relationships: [
+          {
+            foreignKeyName: "chat_messages_thread_id_fkey";
+            columns: ["thread_id"];
+            isOneToOne: false;
+            referencedRelation: "chat_threads";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       note_chunks: {
         Row: {
           id: string;

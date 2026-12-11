@@ -72,3 +72,32 @@ export async function generateAnswer(systemInstruction: string, parts: string[])
   if (!answer) throw new Error(EMPTY_ANSWER_ERROR);
   return answer;
 }
+
+/**
+ * Streaming variant of generateAnswer: calls onDelta with each piece of text
+ * as it arrives and returns the full answer. Throws if the model returns
+ * nothing.
+ */
+export async function generateAnswerStream(
+  systemInstruction: string,
+  parts: string[],
+  onDelta: (text: string) => void,
+): Promise<string> {
+  const stream = await gemini().models.generateContentStream({
+    model: CHAT_MODEL,
+    config: { systemInstruction },
+    contents: [{ role: "user", parts: parts.map((text) => ({ text })) }],
+  });
+
+  let answer = "";
+  for await (const chunk of stream) {
+    const text = chunk.text;
+    if (!text) continue;
+    answer += text;
+    onDelta(text);
+  }
+
+  const trimmed = answer.trim();
+  if (!trimmed) throw new Error(EMPTY_ANSWER_ERROR);
+  return trimmed;
+}

@@ -100,3 +100,47 @@ export function formFields<K extends string>(formData: FormData, keys: K[]) {
 export function firstIssue(error: z.ZodError) {
   return error.issues[0]?.message || "Invalid input.";
 }
+
+// --- Chat threads -----------------------------------------------------------
+
+export const MAX_THREAD_TITLE_CHARS = 80;
+export const MAX_IMPORTED_THREADS = 100;
+export const MAX_IMPORTED_MESSAGES_PER_THREAD = 500;
+
+export const threadIdSchema = z.uuid("Invalid thread id");
+
+export const threadTitleSchema = z
+  .string()
+  .trim()
+  .min(1, "Please enter a title.")
+  .max(MAX_THREAD_TITLE_CHARS, `Titles can be at most ${MAX_THREAD_TITLE_CHARS} characters.`);
+
+const isoDate = z.iso.datetime({ offset: true }).catch(() => new Date().toISOString());
+
+/**
+ * Threads saved in localStorage before threads moved to the database. The
+ * browser supplies them, so every field is checked and clipped.
+ */
+export const localThreadsSchema = z
+  .array(
+    z.object({
+      title: z.string().trim().min(1).catch("New thread").transform((t) => t.slice(0, MAX_THREAD_TITLE_CHARS)),
+      pinned: z.boolean().catch(false),
+      createdAt: isoDate,
+      updatedAt: isoDate,
+      messages: z
+        .array(
+          z.object({
+            role: z.enum(["user", "assistant"]),
+            content: z.string().trim().min(1).max(100000),
+            createdAt: isoDate,
+            isError: z.boolean().optional(),
+            sources: z.array(z.record(z.string(), z.unknown())).max(20).nullish(),
+          }),
+        )
+        .max(MAX_IMPORTED_MESSAGES_PER_THREAD),
+    }),
+  )
+  .max(MAX_IMPORTED_THREADS);
+
+export type LocalThread = z.infer<typeof localThreadsSchema>[number];
