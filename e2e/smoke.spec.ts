@@ -54,3 +54,9 @@ test("pages send security headers and render without CSP violations", async ({ p
 
   expect(violations).toEqual([]);
 });
+
+test("unknown pages return a 404 with the not-found page", async ({ page }) => {
+  const response = await page.goto("/this-page-does-not-exist");
+  expect(response?.status()).toBe(404);
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+});

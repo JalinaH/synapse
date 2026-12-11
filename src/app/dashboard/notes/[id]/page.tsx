@@ -1,7 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { NotePageContent } from "@/components/notes/note-page-content";
 import { getTierConfig } from "@/lib/tiers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { extractLinkedIds } from "@/lib/note-links";
 
 interface RelatedNote {
@@ -58,13 +58,8 @@ export default async function NotePage({
     .eq("user_id", user.id)
     .maybeSingle();
 
-  if (!noteRow) {
-    return (
-      <div className="flex items-center justify-center min-h-[50vh]">
-        <p className="text-gray-500">Note not found</p>
-      </div>
-    );
-  }
+  // Missing, deleted, someone else's (RLS) or a malformed id: a real 404.
+  if (!noteRow) notFound();
 
   // The embedding stays on the server; only display fields go to the client.
   const { embedding, ...note } = noteRow;
