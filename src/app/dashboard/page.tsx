@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { addNote, searchNotes } from "@/app/actions";
 import { useTheme } from "@/components/theme-provider";
+import { Modal, dialogButtonClass } from "@/components/ui/modal";
 import { BookOpen, Plus, Search, Sparkles } from "lucide-react";
 import {
   LinkAutocomplete,
@@ -226,6 +227,7 @@ export default function Dashboard() {
                 onChange={(event) => setTagInput(event.target.value)}
                 onKeyDown={handleTagKeyDown}
                 placeholder="Add tags (press Enter)..."
+              aria-label="Add tags"
                 className={`flex-1 min-w-[200px] rounded-xl border px-4 py-2 text-sm transition-colors ${
                   isDark
                     ? "bg-neutral-950 border-neutral-800 text-gray-100 placeholder:text-gray-600 focus:border-neutral-600"
@@ -263,6 +265,7 @@ export default function Dashboard() {
                   : "bg-gray-50 border-gray-200 text-gray-900 placeholder:text-gray-400 focus:border-gray-400"
               } outline-none`}
               placeholder="What did you learn today?"
+              aria-label="New note"
               required
             />
             <LinkAutocomplete
@@ -287,106 +290,59 @@ export default function Dashboard() {
       </div>
 
       {modal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center px-6">
-          <div
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+        <Modal
+          title={modal.type === "success" ? "Success" : "Error"}
+          titleClassName={modal.type === "success" ? "text-emerald-500" : "text-red-500"}
+          role={modal.type === "error" ? "alertdialog" : "dialog"}
+          onClose={() => setModal(null)}
+        >
+          <p className="text-sm leading-relaxed">{modal.message}</p>
+          <button
+            type="button"
+            className={`mt-5 w-full ${dialogButtonClass("primary", isDark)}`}
             onClick={() => setModal(null)}
-          />
-          <div
-            className={`relative z-10 w-full max-w-sm rounded-2xl border p-6 shadow-2xl ${
-              isDark
-                ? "bg-neutral-900/95 border-neutral-800 text-gray-100"
-                : "bg-white/95 border-gray-200 text-gray-900"
-            }`}
-            role="dialog"
-            aria-modal="true"
           >
-            <div
-              className={`mb-3 text-sm font-semibold ${
-                modal.type === "success" ? "text-emerald-500" : "text-red-500"
-              }`}
-            >
-              {modal.type === "success" ? "Success" : "Error"}
-            </div>
-            <p className="text-sm leading-relaxed">{modal.message}</p>
-            <button
-              type="button"
-              className={`mt-5 w-full rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
-                isDark
-                  ? "bg-white text-black hover:bg-gray-100"
-                  : "bg-black text-white hover:bg-gray-900"
-              }`}
-              onClick={() => setModal(null)}
-            >
-              Close
-            </button>
-          </div>
-        </div>
+            Close
+          </button>
+        </Modal>
       )}
 
       {pendingTemplate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center px-6">
-          <div
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-            onClick={() => setPendingTemplate(null)}
-          />
-          <div
-            className={`relative z-10 w-full max-w-sm rounded-2xl border p-6 shadow-2xl ${
-              isDark
-                ? "bg-neutral-900/95 border-neutral-800 text-gray-100"
-                : "bg-white/95 border-gray-200 text-gray-900"
-            }`}
-            role="dialog"
-            aria-modal="true"
-          >
-            <div
-              className={`mb-3 text-sm font-semibold ${
-                isDark ? "text-gray-200" : "text-gray-800"
-              }`}
-            >
-              Apply template
-            </div>
-            <p className="text-sm leading-relaxed text-muted">
-              You already have text in this note. Do you want to replace it or
-              append the template?
-            </p>
-            <div className="mt-5 flex gap-2">
-              <button
-                type="button"
-                className={`flex-1 rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
-                  isDark
-                    ? "bg-neutral-800 text-gray-100 hover:bg-neutral-700"
-                    : "bg-gray-100 text-gray-800 hover:bg-gray-200"
-                }`}
-                onClick={() => applyTemplate(pendingTemplate.body, "append")}
-              >
-                Append
-              </button>
-              <button
-                type="button"
-                className={`flex-1 rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
-                  isDark
-                    ? "bg-white text-black hover:bg-gray-100"
-                    : "bg-black text-white hover:bg-gray-900"
-                }`}
-                onClick={() => applyTemplate(pendingTemplate.body, "replace")}
-              >
-                Replace
-              </button>
-            </div>
+        <Modal
+          title="Apply template"
+          titleClassName={isDark ? "text-gray-200" : "text-gray-800"}
+          role="alertdialog"
+          onClose={() => setPendingTemplate(null)}
+        >
+          <p className="text-sm leading-relaxed text-muted">
+            You already have text in this note. Do you want to replace it or
+            append the template?
+          </p>
+          <div className="mt-5 flex gap-2">
             <button
               type="button"
-              className={`mt-3 w-full rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
-                isDark
-                  ? "text-gray-300 hover:bg-neutral-800"
-                  : "text-gray-600 hover:bg-gray-100"
-              }`}
-              onClick={() => setPendingTemplate(null)}
+              data-autofocus
+              className={dialogButtonClass("secondary", isDark)}
+              onClick={() => applyTemplate(pendingTemplate.body, "append")}
             >
-              Cancel
+              Append
+            </button>
+            <button
+              type="button"
+              className={dialogButtonClass("primary", isDark)}
+              onClick={() => applyTemplate(pendingTemplate.body, "replace")}
+            >
+              Replace
             </button>
           </div>
-        </div>
+          <button
+            type="button"
+            className={`mt-3 w-full ${dialogButtonClass("secondary", isDark)}`}
+            onClick={() => setPendingTemplate(null)}
+          >
+            Cancel
+          </button>
+        </Modal>
       )}
 
       {/* 2. Search Section */}
@@ -418,6 +374,7 @@ export default function Dashboard() {
                 : "bg-gray-50 border-gray-200 text-gray-900 placeholder:text-gray-400 focus:border-gray-400"
             } outline-none`}
             placeholder="Ask your second brain..."
+              aria-label="Ask your second brain"
           />
           <button
             type="submit"
@@ -429,7 +386,7 @@ export default function Dashboard() {
       </div>
 
       {/* 3. Results Display */}
-      <div className="space-y-4">
+      <div className="space-y-4" aria-live="polite" aria-busy={isSearching}>
         {searchResults.map((note) => (
           <div
             key={note.id}
@@ -451,7 +408,7 @@ export default function Dashboard() {
           </div>
         ))}
         {hasSearched && searchResults.length === 0 && !isSearching && (
-          <p className="text-gray-400 text-center italic">No memories found.</p>
+          <p className="text-muted text-center italic">No memories found.</p>
         )}
       </div>
     </div>

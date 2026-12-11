@@ -27,8 +27,8 @@ Key capabilities:
 
 ## Requirements
 
-- Node.js 22+ (matches Docker runtime)
-- pnpm 9+
+- Node.js 22 (pinned in `package.json` `engines`; CI and Docker use the same)
+- pnpm 10 (pinned in `packageManager`; run `corepack enable` to get the exact version)
 - A Supabase project
 - A Gemini API key
 
@@ -40,14 +40,10 @@ Key capabilities:
 pnpm install
 ```
 
-2. Create `.env.local` in the project root.
+2. Copy the example env file and fill in your keys.
 
 ```bash
-NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-GEMINI_API_KEY=your_gemini_api_key
-GEMINI_EMBEDDING_MODEL=gemini-embedding-001
-NEXT_PUBLIC_SITE_URL=http://localhost:3000
+cp .env.example .env.local
 ```
 
 3. Start the dev server.
@@ -140,23 +136,27 @@ $$);
 
 ## Docker
 
-The repository includes a multi-stage `Dockerfile` for production builds.
+The multi-stage `Dockerfile` builds Next.js in standalone mode, so the final image holds only `server.js`, the traced dependencies and static assets.
 
-Build image:
+`NEXT_PUBLIC_*` values are inlined into the browser bundle at build time, so pass them as build args:
 
 ```bash
-docker build -t synapse .
+docker build -t synapse \
+	--build-arg NEXT_PUBLIC_SUPABASE_URL=your_supabase_url \
+	--build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key \
+	--build-arg NEXT_PUBLIC_SITE_URL=https://synapse.example.com \
+	.
 ```
 
-Run container:
+Server-only secrets go in at run time:
 
 ```bash
 docker run --rm -p 3000:3000 \
-	-e NEXT_PUBLIC_SUPABASE_URL=your_supabase_url \
-	-e NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key \
 	-e GEMINI_API_KEY=your_gemini_api_key \
 	synapse
 ```
+
+Add the Stripe and `SUPABASE_SERVICE_ROLE_KEY` variables with `-e` if billing is enabled.
 
 ## Project Structure
 
