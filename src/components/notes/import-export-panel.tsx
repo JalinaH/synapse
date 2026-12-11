@@ -206,47 +206,50 @@ export function ImportExportPanel() {
 
   async function handleExport(format: "json" | "csv" | "md") {
     setIsExporting(true);
-    const result = await exportNotes();
-    if (result?.error || !result.notes) {
-      setStatus({
-        type: "error",
-        message: result?.error || "Export failed.",
-      });
+    try {
+      const result = await exportNotes();
+      if (result?.error || !result.notes) {
+        setStatus({
+          type: "error",
+          message: result?.error || "Export failed.",
+        });
+        return;
+      }
+
+      const notes = result.notes as ExportNote[];
+      const date = new Date().toISOString().split("T")[0];
+
+      if (format === "json") {
+        const payload = JSON.stringify({ notes }, null, 2);
+        downloadFile(
+          payload,
+          `${EXPORT_FILE_PREFIX}-${date}.json`,
+          "application/json",
+        );
+      }
+
+      if (format === "csv") {
+        const payload = notesToCsv(notes);
+        downloadFile(
+          payload,
+          `${EXPORT_FILE_PREFIX}-${date}.csv`,
+          "text/csv",
+        );
+      }
+
+      if (format === "md") {
+        const payload = notesToMarkdown(notes);
+        downloadFile(
+          payload,
+          `${EXPORT_FILE_PREFIX}-${date}.md`,
+          "text/markdown",
+        );
+      }
+    } catch {
+      setStatus({ type: "error", message: "Something went wrong. Check your connection and try again." });
+    } finally {
       setIsExporting(false);
-      return;
     }
-
-    const notes = result.notes as ExportNote[];
-    const date = new Date().toISOString().split("T")[0];
-
-    if (format === "json") {
-      const payload = JSON.stringify({ notes }, null, 2);
-      downloadFile(
-        payload,
-        `${EXPORT_FILE_PREFIX}-${date}.json`,
-        "application/json",
-      );
-    }
-
-    if (format === "csv") {
-      const payload = notesToCsv(notes);
-      downloadFile(
-        payload,
-        `${EXPORT_FILE_PREFIX}-${date}.csv`,
-        "text/csv",
-      );
-    }
-
-    if (format === "md") {
-      const payload = notesToMarkdown(notes);
-      downloadFile(
-        payload,
-        `${EXPORT_FILE_PREFIX}-${date}.md`,
-        "text/markdown",
-      );
-    }
-
-    setIsExporting(false);
   }
 
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
@@ -283,7 +286,10 @@ export function ImportExportPanel() {
       "payload",
       JSON.stringify({ notes: pendingImport.notes }),
     );
-    const result = await importNotes(formData);
+    const result = await importNotes(formData).catch(() => ({
+      error: "Something went wrong. Check your connection and try again.",
+      imported: 0,
+    }));
     if (result?.error) {
       setStatus({
         type: "error",

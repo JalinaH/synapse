@@ -24,7 +24,11 @@ export default function LoginPage() {
     setError(null);
     setIsLoading(true);
 
-    const result = await signIn(formData);
+    // On success signIn redirects, so the button stays disabled until the
+    // next page loads; only failures re-enable it.
+    const result = await signIn(formData).catch(() => ({
+      error: "Something went wrong. Check your connection and try again.",
+    }));
 
     if (result?.error) {
       setError(result.error);

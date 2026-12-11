@@ -114,9 +114,14 @@ export default function Dashboard() {
     setIsSearching(true);
     setHasSearched(true);
     const query = formData.get("query") as string;
-    const results = await searchNotes(query);
-    setSearchResults(results);
-    setIsSearching(false);
+    try {
+      setSearchResults(await searchNotes(query));
+    } catch {
+      setSearchResults([]);
+      setModal({ type: "error", message: "Something went wrong. Check your connection and try again." });
+    } finally {
+      setIsSearching(false);
+    }
   }
 
   return (
@@ -169,7 +174,11 @@ export default function Dashboard() {
         </div>
         <form
           action={async (formData) => {
-            const result = await addNote(formData);
+            // A throw inside a form action would reach the error boundary and
+            // replace the whole page, so report it in the dialog instead.
+            const result = await addNote(formData).catch(() => ({
+              error: "Something went wrong. Check your connection and try again.",
+            }));
             if (result?.error) {
               setModal({ type: "error", message: result.error });
               return;
