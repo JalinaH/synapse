@@ -4,6 +4,7 @@ import {
   normalizeTagValue,
   normalizeTags,
   resolveCreditState,
+  getCreditCycleSummary,
   isSummaryRequest,
   isSynthesisRequest,
   buildSummaryContext,
@@ -73,6 +74,39 @@ describe("normalizeTags", () => {
 
   it("filters empty tags", () => {
     expect(normalizeTags(["", "  ", "valid"])).toEqual(["valid"]);
+  });
+});
+
+// --- getCreditCycleSummary ---
+
+describe("getCreditCycleSummary", () => {
+  const now = new Date("2025-03-15T12:00:00Z");
+
+  it("reports stored usage and the reset date inside the cycle", () => {
+    const summary = getCreditCycleSummary(
+      { tier: "pro", credits_used: 200, billing_start_date: "2025-03-01T00:00:00Z" },
+      now,
+    );
+    expect(summary).toEqual({
+      tier: "pro",
+      used: 200,
+      limit: 5000,
+      resetsAt: new Date("2025-03-31T00:00:00Z"),
+    });
+  });
+
+  it("reports zero usage once the cycle has lapsed, even before the database resets it", () => {
+    const summary = getCreditCycleSummary(
+      { tier: "free", credits_used: 900, billing_start_date: "2025-01-01T00:00:00Z" },
+      now,
+    );
+    expect(summary.used).toBe(0);
+    expect(summary.resetsAt).toBeNull();
+  });
+
+  it("treats a missing billing start as a fresh cycle", () => {
+    const summary = getCreditCycleSummary({ tier: null, credits_used: 5 }, now);
+    expect(summary).toMatchObject({ tier: "free", used: 0, limit: 1000, resetsAt: null });
   });
 });
 

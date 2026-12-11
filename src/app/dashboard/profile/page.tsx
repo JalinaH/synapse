@@ -3,7 +3,7 @@ import { updateProfile } from "@/app/actions";
 import { SignOutForm } from "@/components/sign-out-form";
 import { SubscriptionCard } from "@/components/subscription-card";
 import { MAX_NAME_CHARS } from "@/lib/validation";
-import { DEFAULT_TIER, isTierName } from "@/lib/tiers";
+import { getCreditCycleSummary } from "@/lib/helpers";
 import { User, Mail, Calendar, Save, LogOut, ShieldCheck } from "lucide-react";
 
 export default async function ProfilePage({
@@ -42,9 +42,13 @@ export default async function ProfilePage({
     month: "long",
     year: "numeric",
   });
-  const cycleDate = new Date(
-    profile?.billing_start_date || new Date(),
-  ).toLocaleDateString("en-US", { day: "numeric", month: "short" });
+  // Usage for the current 30-day cycle. The stored credits_used is only reset
+  // on the next charge, so a lapsed cycle would otherwise show last cycle's.
+  const credits = getCreditCycleSummary(profile ?? {}, new Date());
+  const resetDate = credits.resetsAt?.toLocaleDateString("en-US", {
+    day: "numeric",
+    month: "short",
+  });
 
   return (
     <div className="max-w-5xl mx-auto p-6 md:p-10 space-y-8">
@@ -87,12 +91,14 @@ export default async function ProfilePage({
 
           {/* Subscription Card (Re-usable Component) */}
           <SubscriptionCard
-            tier={isTierName(profile?.tier) ? profile.tier : DEFAULT_TIER}
-            usage={profile?.credits_used || 0}
+            tier={credits.tier}
+            usage={credits.used}
           />
 
           <p className="text-xs text-center text-(--muted)">
-            Next billing cycle starts on {cycleDate}
+            {resetDate
+              ? `Credits reset on ${resetDate}`
+              : "Your next AI request starts a new 30-day credit cycle"}
           </p>
         </div>
 
