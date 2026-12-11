@@ -1,9 +1,8 @@
 /**
  * Supabase schema types, in the shape `supabase gen types typescript` emits.
  *
- * Written by hand from supabase/migrations/ plus the base `notes` and
- * `profiles` tables, which are not yet in the repo (audit item S3). Once the
- * base schema is committed, regenerate with:
+ * Written by hand to match supabase/migrations/. To regenerate from a local
+ * stack (`supabase start`, which applies every migration):
  *
  *   supabase gen types typescript --local > src/lib/supabase/database.types.ts
  *
@@ -58,7 +57,7 @@ export type Database = {
       profiles: {
         Row: {
           id: string;
-          // Copied from auth.users by the sign-up trigger in some deployments.
+          // Copied from auth.users by the sign-up trigger (base schema migration).
           email: string | null;
           first_name: string | null;
           last_name: string | null;

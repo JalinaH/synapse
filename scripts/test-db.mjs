@@ -3,9 +3,9 @@
 //
 //   pnpm test:db
 //
-// supabase/tests/base-schema.stub.sql stands in for the Supabase platform and
-// for the base tables that are not committed yet (audit item S3). With a full
-// local stack, `supabase test db` runs the same tests against real Supabase.
+// supabase/tests/base-schema.stub.sql stands in for the Supabase platform
+// (roles, auth schema, auth.uid()). With a full local stack,
+// `supabase test db` runs the same tests against real Supabase.
 
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";

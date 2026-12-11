@@ -5,11 +5,6 @@
 --
 -- Or against a local Supabase stack:
 --   supabase start && supabase db reset && supabase test db
---
--- NOTE: the base tables (notes, profiles) and their RLS policies were created
--- outside this repo. Until they are committed as a migration
--- (`supabase db pull`), `pnpm test:db` uses a stub of them and a fresh local
--- Supabase stack cannot run these tests.
 
 begin;
 
