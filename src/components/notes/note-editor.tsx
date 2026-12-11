@@ -172,16 +172,19 @@ export function NoteEditor({
     formData.append("content", content);
     formData.append("tags", JSON.stringify(tags));
 
-    const result = await updateNote(formData); // Call Server Action
-    if (result?.error) {
-      setStatus({ type: "error", message: result.error });
+    try {
+      const result = await updateNote(formData);
+      if (result?.error) {
+        setStatus({ type: "error", message: result.error });
+        return;
+      }
+      setStatus({ type: "success", message: "Note updated." });
+      setIsEditing(false);
+    } catch {
+      setStatus({ type: "error", message: "Something went wrong. Check your connection and try again." });
+    } finally {
       setIsSaving(false);
-      return;
     }
-
-    setStatus({ type: "success", message: "Note updated." });
-    setIsEditing(false);
-    setIsSaving(false);
   };
 
   const handleDelete = async () => {
@@ -191,7 +194,9 @@ export function NoteEditor({
     const formData = new FormData();
     formData.append("noteId", note.id);
 
-    const result = await deleteNote(formData);
+    const result = await deleteNote(formData).catch(() => ({
+      error: "Something went wrong. Check your connection and try again.",
+    }));
     if (result?.error) {
       setStatus({ type: "error", message: result.error });
       setIsDeleting(false);
