@@ -1,7 +1,8 @@
 /**
  * Content-Security-Policy for HTML responses. A fresh nonce is generated per
  * request in the proxy; Next.js reads it from the request's CSP header and
- * attaches it to every script it renders, including next/script inline ones.
+ * attaches it to the scripts it renders. Pages must render per request for
+ * this to work; the root layout reads headers() to guarantee that.
  */
 
 type CspOptions = {

@@ -23,15 +23,8 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    {
-      // Stripe webhooks carry no session, so they skip the proxy. Prefetches
-      // are skipped too, since their nonce would not match the page's.
-      source:
-        "/((?!_next/static|_next/image|favicon.ico|api/stripe/webhook|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
-      missing: [
-        { type: "header", key: "next-router-prefetch" },
-        { type: "header", key: "purpose", value: "prefetch" },
-      ],
-    },
+    // Stripe webhooks carry no session, so they skip the proxy. Prefetches
+    // still go through it so the dashboard auth guard applies to them.
+    "/((?!_next/static|_next/image|favicon.ico|api/stripe/webhook|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };
