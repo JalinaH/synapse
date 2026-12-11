@@ -44,8 +44,8 @@ CI (`.github/workflows/ci.yml`) runs lint, unit tests, database tests, build and
 - **`src/app/actions/`**: server actions, one "use server" module per area (`notes`, `chat`, `chat-threads`, `import-export`, `auth`, `billing`). They validate input (Zod, `src/lib/validation.ts`) and delegate. `index.ts` re-exports them, so import from `@/app/actions`.
 - **`src/server/`**: server-only logic. `ai/gemini.ts` (client, `embedText`/`embedTexts` with task types, `generateAnswer`/`generateAnswerStream`), `ai/prompts.ts`, `chat.ts` (`runChat`, shared by the action and `/api/chat`), `chat-threads.ts`, `credits.ts`, `embedding-queue.ts`, `retrieval.ts`, `auth.ts` (`getSession`).
 - **`src/proxy.ts`**: Next 16 proxy (formerly middleware). Refreshes the Supabase session, guards `/dashboard`, and sets a per-request CSP nonce. Static security headers are in `next.config.mjs`.
-- **`src/lib/supabase/`**: client factories (`server.ts`, `client.ts`, `admin.ts` for the service role) bound to `database.types.ts`. The types are hand-written until the base schema is committed; update them with every migration.
-- **`supabase/migrations/`**: schema changes, applied in filename order. `supabase/tests/database/*.sql` are pgTAP tests; `supabase/tests/base-schema.stub.sql` stands in for the uncommitted base `notes`/`profiles` tables.
+- **`src/lib/supabase/`**: client factories (`server.ts`, `client.ts`, `admin.ts` for the service role) bound to `database.types.ts`. The types are hand-written to match the migrations (or regenerate with `supabase gen types typescript --local`); update them with every migration.
+- **`supabase/migrations/`**: schema changes, applied in filename order. `supabase/tests/database/*.sql` are pgTAP tests; `20261208000000_base_schema.sql` holds the base `notes`/`profiles` tables, their RLS and the sign-up profile trigger. `supabase/tests/base-schema.stub.sql` stands in for the Supabase platform (roles, `auth` schema) when tests run on PGlite.
 
 ### Data flow
 
