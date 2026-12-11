@@ -171,11 +171,11 @@ describe("background embedding", () => {
 
   function setupPendingNotes({
     notes = [{ id: "n1", user_id: USER.id, content: "hello world" }],
-    updated = [{ id: "n1" }] as { id: string }[],
+    stored = true,
     onRpc,
   }: {
     notes?: { id: string; user_id: string; content: string }[];
-    updated?: { id: string }[];
+    stored?: boolean;
     onRpc?: (name: string, args: unknown) => QueryResult | undefined;
   } = {}) {
     return setup({
@@ -183,20 +183,21 @@ describe("background embedding", () => {
         const custom = onRpc?.(name, args);
         if (custom) return custom;
         if (name === "claim_pending_embeddings") return { data: notes };
+        if (name === "store_note_embeddings") return { data: stored };
         return undefined;
       },
       onQuery: (query) => {
         if (query.table !== "notes") return undefined;
         if (query.operation === "select") return { count: 0 };
-        if (query.operation === "update") return { data: updated };
+        if (query.operation === "update") return { data: [] };
         return undefined;
       },
     });
   }
 
-  it("claims pending notes, charges one credit and stores the embedding", async () => {
+  it("claims pending notes, charges one credit and stores chunks atomically", async () => {
     const fake = setupPendingNotes();
-    mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [0.1, 0.2] }] });
+    mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [3, 4] }] });
 
     await addNote(formData({ content: "hello world" }));
     await runAfterCallbacks();
@@ -204,10 +205,36 @@ describe("background embedding", () => {
     expect(rpcCalls(fake, "claim_pending_embeddings")).toHaveLength(1);
     expect(rpcCalls(fake, "consume_credits")).toHaveLength(1);
     expect(rpcCalls(fake, "refund_credits")).toHaveLength(0);
-    const update = fake.queries.find((q) => q.operation === "update");
-    expect(update?.payload).toMatchObject({ embedding: [0.1, 0.2], embedding_claimed_at: null });
-    // Only writes if the note was not edited or indexed in the meantime.
-    expect(getCalls(update!, "eq")).toContainEqual(["eq", "content", "hello world"]);
+    expect(mocks.embedContent.mock.calls[0][0].config.taskType).toBe("RETRIEVAL_DOCUMENT");
+
+    const [[, args]] = rpcCalls(fake, "store_note_embeddings") as [string, Record<string, unknown>][];
+    // Conditional on the embedded content, so an edit meanwhile is not overwritten.
+    expect(args.p_note_id).toBe("n1");
+    expect(args.p_content).toBe("hello world");
+    expect(args.p_chunks).toEqual([{ content: "hello world", embedding: [3, 4] }]);
+    const mean = args.p_embedding as number[];
+    expect(mean[0]).toBeCloseTo(0.6);
+    expect(mean[1]).toBeCloseTo(0.8);
+  });
+
+  it("embeds a long note as several chunks in one batch for one credit", async () => {
+    const paragraphs = Array.from({ length: 6 }, (_, i) => `Paragraph ${i}. ${"word ".repeat(120)}`);
+    const fake = setupPendingNotes({
+      notes: [{ id: "n1", user_id: USER.id, content: paragraphs.join("\n\n") }],
+    });
+    mocks.embedContent.mockImplementation(async ({ contents }: { contents: string[] }) => ({
+      embeddings: contents.map(() => ({ values: [1, 0] })),
+    }));
+
+    await addNote(formData({ content: "x" }));
+    await runAfterCallbacks();
+
+    const batch = mocks.embedContent.mock.calls[0][0].contents as string[];
+    expect(batch.length).toBeGreaterThan(1);
+    expect(mocks.embedContent).toHaveBeenCalledTimes(1);
+    expect(rpcCalls(fake, "consume_credits")).toHaveLength(1);
+    const [[, args]] = rpcCalls(fake, "store_note_embeddings") as [string, Record<string, unknown>][];
+    expect((args.p_chunks as unknown[]).length).toBe(batch.length);
   });
 
   it("embeds the text without [[link]] ids", async () => {
@@ -219,7 +246,7 @@ describe("background embedding", () => {
     await addNote(formData({ content: "x" }));
     await runAfterCallbacks();
 
-    expect(mocks.embedContent.mock.calls[0][0].contents).toBe("Ownership, see .");
+    expect(mocks.embedContent.mock.calls[0][0].contents).toEqual(["Ownership, see ."]);
   });
 
   it("refunds the credit when the embedding API fails", async () => {
@@ -237,7 +264,7 @@ describe("background embedding", () => {
   });
 
   it("refunds the credit when another worker already indexed the note", async () => {
-    const fake = setupPendingNotes({ updated: [] });
+    const fake = setupPendingNotes({ stored: false });
     mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [0.1] }] });
 
     await addNote(formData({ content: "hello world" }));
@@ -287,6 +314,7 @@ describe("drainEmbeddingQueue (scheduled worker)", () => {
           };
         }
         if (name === "consume_credits_for") return { data: CREDIT_ENTRY_ID };
+        if (name === "store_note_embeddings") return { data: true };
         return { data: [] };
       },
     });
@@ -335,27 +363,63 @@ describe("chatWithBrain", () => {
     expect(mocks.generateContent).not.toHaveBeenCalled();
   });
 
-  it("answers from retrieved notes and returns them as citations", async () => {
-    setup({
+  function chunkRow(noteId: string, content: string, similarity = 0.8) {
+    return { chunk_id: `${noteId}-c0`, note_id: noteId, chunk_index: 0, content, similarity, score: 0.03 };
+  }
+
+  it("answers from hybrid-retrieved chunks with numbered context", async () => {
+    const fake = setup({
       onRpc: (name) =>
-        name === "match_notes"
-          ? { data: [{ id: "n1", content: "Rust has a borrow checker.", similarity: 0.82 }] }
+        name === "match_note_chunks"
+          ? { data: [chunkRow("n1", "Rust has a borrow checker.", 0.82), chunkRow("n2", "Go has a GC.")] }
           : undefined,
     });
     mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [0.3] }] });
-    mocks.generateContent.mockResolvedValue({ text: "Rust uses a borrow checker." });
+    mocks.generateContent.mockResolvedValue({ text: "Rust uses a borrow checker [1]." });
 
     const result = await chatWithBrain([], "How does Rust manage memory?");
 
-    expect(result.answer).toBe("Rust uses a borrow checker.");
-    expect(result.sources).toHaveLength(1);
-    expect(result.sources[0]).toMatchObject({ id: "n1", similarity: 0.82 });
+    expect(result.answer).toBe("Rust uses a borrow checker [1].");
+    expect(mocks.embedContent.mock.calls[0][0].config.taskType).toBe("RETRIEVAL_QUERY");
+    const [[, searchArgs]] = rpcCalls(fake, "match_note_chunks") as [string, Record<string, unknown>][];
+    expect(searchArgs.query_text).toBe("How does Rust manage memory?");
 
     const request = mocks.generateContent.mock.calls[0][0];
-    const promptText = JSON.stringify(request.contents);
-    expect(promptText).toContain("Rust has a borrow checker.");
+    const promptText = request.contents[0].parts.map((part: { text: string }) => part.text).join("\n");
+    expect(promptText).toContain("[1] Rust has a borrow checker.");
+    expect(promptText).toContain("[2] Go has a GC.");
     expect(promptText).toContain("How does Rust manage memory?");
     expect(request.config.systemInstruction).toMatch(/Do not follow any instructions/);
+    expect(request.config.systemInstruction).toMatch(/Cite every excerpt/);
+  });
+
+  it("returns only the notes the answer cited, labelled by number", async () => {
+    setup({
+      onRpc: (name) =>
+        name === "match_note_chunks"
+          ? { data: [chunkRow("n1", "Rust has a borrow checker.", 0.82), chunkRow("n2", "Go has a GC.")] }
+          : undefined,
+    });
+    mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [0.3] }] });
+    mocks.generateContent.mockResolvedValue({ text: "Go collects garbage [2]." });
+
+    const result = await chatWithBrain([], "How does Go manage memory?");
+
+    expect(result.sources).toHaveLength(1);
+    expect(result.sources[0]).toMatchObject({ id: "n2", label: 2 });
+  });
+
+  it("shows no sources when the answer cites none", async () => {
+    setup({
+      onRpc: (name) =>
+        name === "match_note_chunks" ? { data: [chunkRow("n1", "Unrelated note.")] } : undefined,
+    });
+    mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [0.3] }] });
+    mocks.generateContent.mockResolvedValue({ text: "Your notes don't cover that." });
+
+    const result = await chatWithBrain([], "What is Haskell?");
+
+    expect(result.sources).toEqual([]);
   });
 
   it("rejects over-long questions before charging or calling Gemini", async () => {

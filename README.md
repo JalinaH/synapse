@@ -116,7 +116,12 @@ Credits are consumed by embedding generation and chat operations. Usage resets b
 - `pnpm test` - Unit and action tests (Vitest).
 - `pnpm test:db` - Apply the migrations and run the pgTAP tests on PGlite (no Docker needed).
 
-## Background indexing
+## Retrieval
+
+Notes are split into overlapping chunks of about 1,800 characters (`src/lib/chunking.ts`). Each chunk gets a Gemini embedding (task type `RETRIEVAL_DOCUMENT`) and a Postgres full-text vector, stored in `note_chunks`. Indexing a note costs one credit, however many chunks it has.
+
+Questions are embedded with `RETRIEVAL_QUERY`. `match_note_chunks` merges the vector and full-text rankings with reciprocal rank fusion, so exact terms and names are found even when the embedding misses them. The model sees the results as a numbered list, cites them as `[n]`, and only the notes it cited are shown as sources.
+
 
 New and edited notes are saved with `embedding_status = 'pending'` and embedded in the background:
 

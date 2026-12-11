@@ -35,6 +35,8 @@ export type CitationSource = {
   similarity: number;
   snippet: string;
   highlight: string;
+  /** The [n] the answer cited this source by, when it did. */
+  label?: number;
 };
 
 export type KeywordCandidateNote = {

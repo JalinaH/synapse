@@ -17,14 +17,45 @@ function gemini(): GoogleGenAI {
   return client;
 }
 
-/** Embeds text. Returns null if the response carried no vector. */
-export async function embedText(text: string): Promise<number[] | null> {
+/**
+ * Gemini embeds documents and queries differently when told which is which,
+ * which improves retrieval: notes use RETRIEVAL_DOCUMENT, questions
+ * RETRIEVAL_QUERY.
+ */
+export type EmbeddingTask = "RETRIEVAL_DOCUMENT" | "RETRIEVAL_QUERY";
+
+/** Embeds one text. Returns null if the response carried no vector. */
+export async function embedText(
+  text: string,
+  taskType: EmbeddingTask = "RETRIEVAL_QUERY",
+): Promise<number[] | null> {
   const result = await gemini().models.embedContent({
     model: EMBEDDING_MODEL,
     contents: text,
-    config: { outputDimensionality: EMBEDDING_DIMENSIONS },
+    config: { outputDimensionality: EMBEDDING_DIMENSIONS, taskType },
   });
   return extractEmbedding(result) ?? null;
+}
+
+const EMBED_BATCH_LIMIT = 100;
+
+/** Embeds several texts, batching requests. Throws if any vector is missing. */
+export async function embedTexts(texts: string[], taskType: EmbeddingTask): Promise<number[][]> {
+  const vectors: number[][] = [];
+  for (let i = 0; i < texts.length; i += EMBED_BATCH_LIMIT) {
+    const batch = texts.slice(i, i + EMBED_BATCH_LIMIT);
+    const result = await gemini().models.embedContent({
+      model: EMBEDDING_MODEL,
+      contents: batch,
+      config: { outputDimensionality: EMBEDDING_DIMENSIONS, taskType },
+    });
+    const values = result.embeddings?.map((embedding) => embedding.values);
+    if (!values || values.length !== batch.length || values.some((v) => !v?.length)) {
+      throw new Error("Failed to generate embedding");
+    }
+    vectors.push(...(values as number[][]));
+  }
+  return vectors;
 }
 
 /**

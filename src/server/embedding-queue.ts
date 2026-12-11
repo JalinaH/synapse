@@ -2,7 +2,8 @@ import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import type { AppSupabaseClient, Tables } from "@/lib/supabase/database.types";
 import { stripNoteLinks } from "@/lib/note-links";
-import { embedText } from "@/server/ai/gemini";
+import { chunkText, meanVector } from "@/lib/chunking";
+import { embedTexts } from "@/server/ai/gemini";
 import { consumeCredits, isCreditLimitError, refundCredit } from "@/server/credits";
 
 /**
@@ -83,9 +84,13 @@ async function setEmbeddingStatus(
   if (error) console.error("Failed to record embedding status:", error.message);
 }
 
+/**
+ * Splits a note into chunks, embeds them, and stores the chunks plus their
+ * mean as the note's own vector. One credit per note, however many chunks.
+ */
 async function embedNote(supabase: AppSupabaseClient, credits: CreditAccount, note: ClaimedNote) {
-  const text = stripNoteLinks(note.content);
-  if (!text) {
+  const chunks = chunkText(stripNoteLinks(note.content));
+  if (chunks.length === 0) {
     // Nothing to embed; mark it so it stops occupying the front of the queue.
     await setEmbeddingStatus(supabase, note, "failed", "empty");
     return false;
@@ -94,38 +99,27 @@ async function embedNote(supabase: AppSupabaseClient, credits: CreditAccount, no
   // Reserve credit atomically BEFORE doing expensive API work.
   const creditEntryId = await credits.consume(note.user_id);
 
-  let vector: number[] | null;
+  let vectors: number[][];
   try {
-    vector = await embedText(text);
+    vectors = await embedTexts(chunks, "RETRIEVAL_DOCUMENT");
   } catch (apiError) {
     await credits.refund(note.user_id, creditEntryId);
     throw apiError;
   }
-  if (!vector) {
-    await credits.refund(note.user_id, creditEntryId);
-    throw new Error("Failed to generate embedding");
-  }
 
-  // Write only if the note was not edited or indexed meanwhile.
-  const { data: updatedRows, error: updateError } = await supabase
-    .from("notes")
-    .update({
-      embedding: vector,
-      embedding_status: "indexed",
-      embedding_error: null,
-      embedding_claimed_at: null,
-    })
-    .eq("id", note.id)
-    .eq("user_id", note.user_id)
-    .eq("content", note.content)
-    .is("embedding", null)
-    .select("id");
+  // Atomic, and a no-op if the note was edited or indexed meanwhile.
+  const { data: stored, error: storeError } = await supabase.rpc("store_note_embeddings", {
+    p_note_id: note.id,
+    p_content: note.content,
+    p_embedding: meanVector(vectors),
+    p_chunks: chunks.map((content, i) => ({ content, embedding: vectors[i] })),
+  });
 
-  if (updateError) {
+  if (storeError) {
     await credits.refund(note.user_id, creditEntryId);
-    throw new Error(updateError.message);
+    throw new Error(storeError.message);
   }
-  if (!updatedRows || updatedRows.length === 0) {
+  if (!stored) {
     await credits.refund(note.user_id, creditEntryId);
     return false;
   }
