@@ -6,7 +6,11 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { SupabaseClient } from "@supabase/supabase-js";
 import { getTierConfig } from "@/lib/tiers";
-import { authLimiter, chatLimiter, embeddingLimiter } from "@/lib/rate-limit";
+import {
+  authLimiter,
+  checkUserRateLimit,
+  getClientIp,
+} from "@/lib/rate-limit";
 import { after } from "next/server";
 import { headers } from "next/headers";
 import { UserFacingError, toUserMessage } from "@/lib/errors";
@@ -330,7 +334,7 @@ export async function addNote(formData: FormData) {
   } = await supabase.auth.getUser();
 
   if (!user) return { error: "Unauthorized" };
-  if (!embeddingLimiter.check(user.id))
+  if (!(await checkUserRateLimit(supabase, user.id, "embedding")))
     return { error: "Too many requests. Please slow down." };
 
   try {
@@ -368,7 +372,7 @@ export async function searchNotes(query: string) {
   } = await supabase.auth.getUser();
 
   if (!user) return [];
-  if (!embeddingLimiter.check(user.id)) return [];
+  if (!(await checkUserRateLimit(supabase, user.id, "embedding"))) return [];
   scheduleEmbeddingDrain(supabase, user.id, 2);
 
   try {
@@ -504,7 +508,7 @@ export async function chatWithBrain(
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return chatError("Please log in.");
-  if (!chatLimiter.check(user.id))
+  if (!(await checkUserRateLimit(supabase, user.id, "chat")))
     return chatError("You're sending messages too quickly. Please slow down.");
   scheduleEmbeddingDrain(supabase, user.id, 2);
 
@@ -896,7 +900,7 @@ export async function importNotes(formData: FormData) {
   } = await supabase.auth.getUser();
 
   if (!user) return { error: "Unauthorized" };
-  if (!embeddingLimiter.check(user.id))
+  if (!(await checkUserRateLimit(supabase, user.id, "embedding")))
     return { error: "Too many requests. Please slow down." };
 
   const { data: profile, error: profileError } = await supabase
@@ -991,9 +995,7 @@ export async function importNotes(formData: FormData) {
 
 // 8. Auth Actions (Standard)
 export async function signUp(formData: FormData) {
-  const ip =
-    (await headers()).get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    "unknown";
+  const ip = getClientIp(await headers());
   if (!authLimiter.check(ip))
     return { error: "Too many attempts. Please try again later." };
 
@@ -1017,9 +1019,7 @@ export async function signUp(formData: FormData) {
 }
 
 export async function signIn(formData: FormData) {
-  const ip =
-    (await headers()).get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    "unknown";
+  const ip = getClientIp(await headers());
   if (!authLimiter.check(ip))
     return { error: "Too many attempts. Please try again later." };
 
