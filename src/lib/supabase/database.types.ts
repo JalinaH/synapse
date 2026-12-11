@@ -1,0 +1,166 @@
+/**
+ * Supabase schema types, in the shape `supabase gen types typescript` emits.
+ *
+ * Written by hand from supabase/migrations/ plus the base `notes` and
+ * `profiles` tables, which are not yet in the repo (audit item S3). Once the
+ * base schema is committed, regenerate with:
+ *
+ *   supabase gen types typescript --local > src/lib/supabase/database.types.ts
+ *
+ * One deliberate difference from generated output: pgvector columns and
+ * arguments accept `number[]`, which PostgREST takes as-is, as well as the
+ * `string` form it returns.
+ */
+
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
+
+type Vector = string | number[];
+
+export type Database = {
+  public: {
+    Tables: {
+      notes: {
+        Row: {
+          id: string;
+          user_id: string;
+          content: string;
+          tags: string[];
+          embedding: Vector | null;
+          embedding_status: "pending" | "indexed" | "failed";
+          embedding_error: "credit_limit" | "empty" | "error" | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          content: string;
+          tags?: string[];
+          embedding?: Vector | null;
+          embedding_status?: "pending" | "indexed" | "failed";
+          embedding_error?: "credit_limit" | "empty" | "error" | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          content?: string;
+          tags?: string[];
+          embedding?: Vector | null;
+          embedding_status?: "pending" | "indexed" | "failed";
+          embedding_error?: "credit_limit" | "empty" | "error" | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      profiles: {
+        Row: {
+          id: string;
+          // Copied from auth.users by the sign-up trigger in some deployments.
+          email: string | null;
+          first_name: string | null;
+          last_name: string | null;
+          tier: string | null;
+          credits_used: number;
+          billing_start_date: string | null;
+          stripe_customer_id: string | null;
+          stripe_subscription_id: string | null;
+          subscription_status: string | null;
+          subscription_current_period_end: string | null;
+          created_at: string | null;
+        };
+        Insert: {
+          id: string;
+          email?: string | null;
+          first_name?: string | null;
+          last_name?: string | null;
+          tier?: string | null;
+          credits_used?: number;
+          billing_start_date?: string | null;
+          stripe_customer_id?: string | null;
+          stripe_subscription_id?: string | null;
+          subscription_status?: string | null;
+          subscription_current_period_end?: string | null;
+          created_at?: string | null;
+        };
+        // Clients may only update names; billing columns are revoked
+        // (20261209000000_lock_down_profile_billing.sql). The service-role
+        // client used by the Stripe webhook can write the rest.
+        Update: {
+          first_name?: string | null;
+          last_name?: string | null;
+          tier?: string | null;
+          stripe_customer_id?: string | null;
+          stripe_subscription_id?: string | null;
+          subscription_status?: string | null;
+          subscription_current_period_end?: string | null;
+          billing_start_date?: string | null;
+        };
+        Relationships: [];
+      };
+      credit_ledger: {
+        Row: {
+          id: string;
+          user_id: string;
+          amount: number;
+          reason: string;
+          created_at: string;
+          refunded_at: string | null;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      rate_limits: {
+        Row: {
+          user_id: string;
+          bucket: string;
+          window_start: string;
+          request_count: number;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+    };
+    Views: Record<string, never>;
+    Functions: {
+      consume_credits: {
+        Args: { p_amount?: number; p_reason?: string };
+        Returns: string;
+      };
+      refund_credits: {
+        Args: { p_entry_id: string };
+        Returns: boolean;
+      };
+      tier_credit_limit: {
+        Args: { p_tier: string };
+        Returns: number;
+      };
+      match_notes: {
+        Args: { query_embedding: Vector; match_threshold: number; match_count: number };
+        Returns: { id: string; content: string; similarity: number }[];
+      };
+      check_rate_limit: {
+        Args: { p_bucket: string; p_max_requests: number; p_window_seconds: number };
+        Returns: boolean;
+      };
+      user_note_tags: {
+        Args: Record<string, never>;
+        Returns: { tag: string }[];
+      };
+    };
+    Enums: Record<string, never>;
+    CompositeTypes: Record<string, never>;
+  };
+};
+
+type PublicSchema = Database["public"];
+
+export type Tables<T extends keyof PublicSchema["Tables"]> = PublicSchema["Tables"][T]["Row"];
+export type TablesInsert<T extends keyof PublicSchema["Tables"]> =
+  PublicSchema["Tables"][T]["Insert"];
+export type TablesUpdate<T extends keyof PublicSchema["Tables"]> =
+  PublicSchema["Tables"][T]["Update"];
+
+/** A Supabase client bound to this schema (server, browser or admin). */
+export type AppSupabaseClient = import("@supabase/supabase-js").SupabaseClient<Database>;

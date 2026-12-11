@@ -2,19 +2,12 @@ import { createClient } from "@/lib/supabase/server";
 import Link from "next/link";
 import { Plus, Calendar, ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
 import { getTierConfig } from "@/lib/tiers";
+import { normalizeTagValue } from "@/lib/tags";
 import { TagFilterBar } from "@/components/notes/tag-filter-bar";
 import { ImportExportPanel } from "@/components/notes/import-export-panel";
 import { IndexingBadge } from "@/components/notes/indexing-status";
 
 const PAGE_SIZE = 12;
-
-function normalizeTag(value: string) {
-  return value
-    .trim()
-    .replace(/^#+/, "")
-    .replace(/\s+/g, "-")
-    .toLowerCase();
-}
 
 type ServerSupabase = Awaited<ReturnType<typeof createClient>>;
 
@@ -55,7 +48,7 @@ export default async function NotesLibraryPage({
       ? tagParam.split(",")
       : [];
   const selectedTags = Array.from(
-    new Set(selectedTagsRaw.map((tag) => normalizeTag(tag)).filter(Boolean)),
+    new Set(selectedTagsRaw.map((tag) => normalizeTagValue(tag)).filter(Boolean)),
   );
 
   const page = Math.max(1, parseInt(resolvedSearchParams?.page || "1", 10) || 1);
@@ -85,7 +78,7 @@ export default async function NotesLibraryPage({
     await Promise.all([countQuery, notesQuery, loadDistinctTags(supabase)]);
 
   const allTags = Array.from(
-    new Set(tagList.map((tag) => normalizeTag(tag)).filter(Boolean)),
+    new Set(tagList.map((tag) => normalizeTagValue(tag)).filter(Boolean)),
   ).sort();
 
   const notesCount = totalCount ?? 0;

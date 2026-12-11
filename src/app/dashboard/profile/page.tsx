@@ -3,6 +3,7 @@ import { updateProfile } from "@/app/actions";
 import { SignOutForm } from "@/components/sign-out-form";
 import { SubscriptionCard } from "@/components/subscription-card";
 import { MAX_NAME_CHARS } from "@/lib/validation";
+import { DEFAULT_TIER, isTierName } from "@/lib/tiers";
 import { User, Mail, Calendar, Save, LogOut, ShieldCheck } from "lucide-react";
 
 export default async function ProfilePage({
@@ -86,7 +87,7 @@ export default async function ProfilePage({
 
           {/* Subscription Card (Re-usable Component) */}
           <SubscriptionCard
-            tier={profile?.tier || "free"}
+            tier={isTierName(profile?.tier) ? profile.tier : DEFAULT_TIER}
             usage={profile?.credits_used || 0}
           />
 

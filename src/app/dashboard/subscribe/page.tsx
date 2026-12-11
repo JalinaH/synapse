@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { TIER_CONFIG } from "@/lib/tiers";
 import { isActiveSubscriptionStatus } from "@/lib/billing";
 import { isBillingConfigured } from "@/lib/stripe";
-import { openBillingPortal, startCheckout } from "@/app/billing-actions";
+import { openBillingPortal, startCheckout } from "@/app/actions/billing";
 
 const plans = [
   {

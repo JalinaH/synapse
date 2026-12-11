@@ -62,6 +62,7 @@ pnpm dev
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Yes      | Supabase anon public key.                                     |
 | `GEMINI_API_KEY`                | Yes      | API key used for chat and embeddings.                         |
 | `GEMINI_EMBEDDING_MODEL`        | No       | Embedding model override. Defaults to `gemini-embedding-001`. |
+| `GEMINI_CHAT_MODEL`             | No       | Chat model override. Defaults to `gemini-2.5-flash`.          |
 | `NEXT_PUBLIC_SITE_URL`          | Yes (production) | Public base URL used in confirmation-email links, e.g. `https://synapse.example.com`. Falls back to `VERCEL_URL`, then `http://localhost:3000`. |
 | `STRIPE_SECRET_KEY`             | For billing | Stripe secret key (`sk_test_…` in test mode).              |
 | `STRIPE_WEBHOOK_SECRET`         | For billing | Signing secret of the webhook endpoint (`whsec_…`).        |
@@ -138,9 +139,10 @@ Add the Stripe and `SUPABASE_SERVICE_ROLE_KEY` variables with `-e` if billing is
 
 ## Project Structure
 
-- `src/app` - App routes, layouts, and server actions.
+- `src/app` - App routes and layouts. `src/app/actions/` holds the server actions, one module per area (notes, chat, import/export, auth, billing).
+- `src/server` - Server-only logic the actions delegate to: Gemini client and prompts, credits, the embedding queue, retrieval.
 - `src/components` - Reusable UI and note/chat components.
-- `src/lib` - Tier config and Supabase client helpers.
+- `src/lib` - Shared helpers, validation, tier config, Supabase clients and schema types (`src/lib/supabase/database.types.ts`).
 - `src/types` - Shared TypeScript types.
 - `public` - Static assets.
 

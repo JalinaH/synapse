@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { addNote, searchNotes } from "@/app/actions";
 import { useTheme } from "@/components/theme-provider";
@@ -8,10 +8,10 @@ import { Modal, dialogButtonClass } from "@/components/ui/modal";
 import { BookOpen, Plus, Search, Sparkles } from "lucide-react";
 import {
   LinkAutocomplete,
-  getActiveMention,
   useNoteLinkCandidates,
 } from "@/components/notes/link-autocomplete";
-import { getCaretPosition } from "@/components/notes/textarea-caret";
+import { useLinkMention } from "@/components/notes/use-link-mention";
+import { useTagInput } from "@/components/notes/use-tag-input";
 
 interface Note {
   id: string;
@@ -71,15 +71,16 @@ export default function Dashboard() {
   ];
   const [draft, setDraft] = useState("");
   const [pendingTemplate, setPendingTemplate] = useState<Template | null>(null);
-  const [tags, setTags] = useState<string[]>([]);
-  const [tagInput, setTagInput] = useState("");
+  const { tags, setTags, tagInput, setTagInput, addTag, removeTag, handleTagKeyDown } =
+    useTagInput();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const textareaWrapperRef = useRef<HTMLDivElement>(null);
-  const [cursor, setCursor] = useState(0);
-  const [mentionPosition, setMentionPosition] = useState<{
-    top: number;
-    left: number;
-  } | null>(null);
+  const mention = useLinkMention({
+    value: draft,
+    setValue: setDraft,
+    textareaRef,
+    wrapperRef: textareaWrapperRef,
+  });
   const [searchResults, setSearchResults] = useState<Note[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
@@ -90,61 +91,6 @@ export default function Dashboard() {
   const { theme } = useTheme();
   const isDark = theme === "dark";
   const linkCandidates = useNoteLinkCandidates();
-  const activeMention = getActiveMention(draft, cursor);
-
-  function updateMentionPosition(value: string, selection: number) {
-    const mention = getActiveMention(value, selection);
-    if (!mention || !textareaRef.current || !textareaWrapperRef.current) {
-      setMentionPosition(null);
-      return;
-    }
-
-    const caret = getCaretPosition(textareaRef.current, selection, value);
-    if (!caret) return;
-
-    const textareaRect = textareaRef.current.getBoundingClientRect();
-    const wrapperRect = textareaWrapperRef.current.getBoundingClientRect();
-    const offsetTop = textareaRect.top - wrapperRect.top;
-    const offsetLeft = textareaRect.left - wrapperRect.left;
-
-    const panelWidth = 320;
-    const maxLeft = textareaWrapperRef.current.clientWidth - panelWidth - 16;
-    const clampedLeft = Math.max(8, Math.min(offsetLeft + caret.left, maxLeft));
-
-    setMentionPosition({
-      top: offsetTop + caret.top + caret.lineHeight + 8,
-      left: clampedLeft,
-    });
-  }
-
-  function normalizeTag(value: string) {
-    return value.trim().replace(/^#+/, "").replace(/\s+/g, "-").toLowerCase();
-  }
-
-  function addTag(value: string) {
-    const normalized = normalizeTag(value);
-    if (!normalized) return;
-    setTags((current) =>
-      current.includes(normalized) ? current : [...current, normalized],
-    );
-    setTagInput("");
-  }
-
-  function removeTag(tag: string) {
-    setTags((current) => current.filter((item) => item !== tag));
-  }
-
-  function handleTagKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === "Enter" || event.key === ",") {
-      event.preventDefault();
-      addTag(tagInput);
-    }
-    if (event.key === "Backspace" && tagInput.length === 0 && tags.length) {
-      event.preventDefault();
-      setTags((current) => current.slice(0, -1));
-    }
-  }
-
   function handleTemplateClick(template: Template) {
     if (draft.trim().length === 0) {
       setDraft(template.body);
@@ -162,24 +108,6 @@ export default function Dashboard() {
       return `${current}${separator}${body}`;
     });
     setPendingTemplate(null);
-  }
-
-  function insertLink(noteId: string) {
-    if (!activeMention) return;
-    const before = draft.slice(0, activeMention.start);
-    const after = draft.slice(cursor);
-    const next = `${before}[[${noteId}]]${after}`;
-    const nextCursor = before.length + noteId.length + 4;
-    setDraft(next);
-    setCursor(nextCursor);
-    updateMentionPosition(next, nextCursor);
-    requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(nextCursor, nextCursor);
-      }
-    });
   }
 
   async function handleSearch(formData: FormData) {
@@ -250,7 +178,7 @@ export default function Dashboard() {
             setDraft("");
             setTags([]);
             setTagInput("");
-            setMentionPosition(null);
+            mention.reset();
           }}
         >
           <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -327,26 +255,10 @@ export default function Dashboard() {
               value={draft}
               onChange={(event) => {
                 setDraft(event.target.value);
-                setCursor(event.target.selectionStart);
-                updateMentionPosition(
-                  event.target.value,
-                  event.target.selectionStart,
-                );
+                mention.trackSelection(event);
               }}
-              onClick={(event) => {
-                setCursor(event.currentTarget.selectionStart);
-                updateMentionPosition(
-                  event.currentTarget.value,
-                  event.currentTarget.selectionStart,
-                );
-              }}
-              onKeyUp={(event) => {
-                setCursor(event.currentTarget.selectionStart);
-                updateMentionPosition(
-                  event.currentTarget.value,
-                  event.currentTarget.selectionStart,
-                );
-              }}
+              onClick={mention.trackSelection}
+              onKeyUp={mention.trackSelection}
               className={`w-full p-4 rounded-xl min-h-[220px] md:min-h-[280px] border transition-colors resize-none ${
                 isDark
                   ? "bg-neutral-950 border-neutral-800 text-gray-100 placeholder:text-gray-500 focus:border-neutral-600"
@@ -357,20 +269,11 @@ export default function Dashboard() {
               required
             />
             <LinkAutocomplete
-              query={
-                activeMention && mentionPosition ? activeMention.query : null
-              }
+              query={mention.query}
               candidates={linkCandidates}
-              onSelect={insertLink}
+              onSelect={mention.insertLink}
               className="absolute z-20 w-[320px]"
-              style={
-                mentionPosition
-                  ? {
-                      top: mentionPosition.top,
-                      left: mentionPosition.left,
-                    }
-                  : undefined
-              }
+              style={mention.panelStyle}
             />
           </div>
           <button

@@ -3,6 +3,7 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import { exportNotes, importNotes } from "@/app/actions";
 import { useTheme } from "@/components/theme-provider";
+import { normalizeTags } from "@/lib/tags";
 import { Modal, dialogButtonClass } from "@/components/ui/modal";
 
 type ExportNote = {
@@ -22,19 +23,6 @@ type ImportPayload = {
 };
 
 const EXPORT_FILE_PREFIX = "synapse-notes";
-
-function normalizeTag(tag: string) {
-  return tag
-    .trim()
-    .replace(/^#+/, "")
-    .replace(/\s+/g, "-")
-    .toLowerCase();
-}
-
-function normalizeTags(tags: string[] = []) {
-  const normalized = tags.map(normalizeTag).filter(Boolean);
-  return Array.from(new Set(normalized));
-}
 
 function escapeCsv(value: string) {
   const escaped = value.replace(/"/g, '""');

@@ -2,16 +2,9 @@
 
 import { useMemo, useState, type KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
+import { normalizeTagValue } from "@/lib/tags";
 
 const MAX_SUGGESTIONS = 8;
-
-function normalizeTag(value: string) {
-  return value
-    .trim()
-    .replace(/^#+/, "")
-    .replace(/\s+/g, "-")
-    .toLowerCase();
-}
 
 function buildQuery(tags: string[]) {
   const unique = Array.from(new Set(tags.filter(Boolean)));
@@ -34,7 +27,7 @@ export function TagFilterBar({
     [selectedTags],
   );
 
-  const normalizedInput = normalizeTag(input);
+  const normalizedInput = normalizeTagValue(input);
 
   const suggestions = useMemo(() => {
     if (!allTags.length) return [];
@@ -55,7 +48,7 @@ export function TagFilterBar({
   }
 
   function addTag(value: string) {
-    const normalized = normalizeTag(value);
+    const normalized = normalizeTagValue(value);
     if (!normalized) return;
     if (selectedSet.has(normalized)) {
       setInput("");
