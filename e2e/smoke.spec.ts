@@ -30,3 +30,27 @@ test("auth callback ignores off-site redirect targets", async ({ request }) => {
   const location = response.headers()["location"] || "";
   expect(new URL(location, "http://localhost").hostname).not.toBe("evil.example");
 });
+
+test("pages send security headers and render without CSP violations", async ({ page }) => {
+  const violations: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" && /Content Security Policy/i.test(message.text())) {
+      violations.push(message.text());
+    }
+  });
+
+  for (const path of ["/", "/auth/login", "/auth/register"]) {
+    const response = await page.goto(path);
+    const headers = response?.headers() ?? {};
+    const csp = headers["content-security-policy"] ?? "";
+    expect(csp).toMatch(/script-src [^;]*'nonce-[^']+'/);
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(headers["x-frame-options"]).toBe("DENY");
+    expect(headers["x-content-type-options"]).toBe("nosniff");
+    expect(headers["x-powered-by"]).toBeUndefined();
+    // The inline theme-init script ran, so it received the nonce.
+    await expect(page.locator("html")).toHaveAttribute("data-theme", /light|dark/);
+  }
+
+  expect(violations).toEqual([]);
+});
