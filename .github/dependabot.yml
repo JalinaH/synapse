@@ -10,10 +10,18 @@ updates:
       labels:
           - dependencies
       groups:
+          # Routine version updates: minor and patch only, in one weekly PR.
           minor-and-patch:
+              applies-to: version-updates
               update-types:
                   - minor
                   - patch
+          # Security fixes of any size (including majors) in their own PR, so
+          # they are never held back by the minor/patch rule above.
+          security:
+              applies-to: security-updates
+              patterns:
+                  - "*"
 
     - package-ecosystem: github-actions
       directory: /
