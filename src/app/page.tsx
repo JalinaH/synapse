@@ -96,7 +96,7 @@ export default function LandingPage() {
                   ? "border-neutral-700 bg-neutral-900 text-gray-200 hover:border-neutral-500"
                   : "border-gray-200 bg-white text-gray-700 hover:border-gray-400"
               }`}
-              aria-label="Toggle theme"
+              aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
             >
               {isDark ? <Sun size={18} /> : <Moon size={18} />}
             </button>

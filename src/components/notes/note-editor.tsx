@@ -11,6 +11,7 @@ import { deleteNote, updateNote } from "@/app/actions";
 import Markdown from "react-markdown"; // The markdown renderer
 import { Edit2, Save, X, FileText, Trash2 } from "lucide-react";
 import { useTheme } from "@/components/theme-provider";
+import { Modal, dialogButtonClass } from "@/components/ui/modal";
 import {
   LinkAutocomplete,
   getActiveMention,
@@ -383,61 +384,43 @@ export function NoteEditor({
       </div>
 
       {showDeleteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center px-6">
-          <div
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-            onClick={() => setShowDeleteModal(false)}
-          />
-          <div
-            className={`relative z-10 w-full max-w-sm rounded-2xl border p-6 shadow-2xl ${
-              isDark
-                ? "bg-neutral-900/95 border-neutral-800 text-gray-100"
-                : "bg-white/95 border-gray-200 text-gray-900"
-            }`}
-            role="dialog"
-            aria-modal="true"
-          >
-            <div className="text-sm font-semibold text-red-500 mb-2">
-              Delete note
-            </div>
-            <p className="text-sm leading-relaxed">
-              This will permanently delete the note. This action cannot be
-              undone.
-            </p>
-            <div className="mt-5 flex gap-2">
-              <button
-                type="button"
-                onClick={() => setShowDeleteModal(false)}
-                className={`flex-1 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
-                  isDark
-                    ? "text-gray-200 hover:bg-neutral-800"
-                    : "text-gray-700 hover:bg-gray-100"
-                }`}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  setShowDeleteModal(false);
-                  await handleDelete();
-                }}
-                disabled={isDeleting}
-                className={`flex-1 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
-                  isDark
-                    ? "bg-red-500 text-white hover:bg-red-400"
-                    : "bg-red-600 text-white hover:bg-red-500"
-                }`}
-              >
-                {isDeleting ? "Deleting..." : "Delete"}
-              </button>
-            </div>
+        <Modal
+          title="Delete note"
+          titleClassName="text-red-500"
+          role="alertdialog"
+          onClose={() => setShowDeleteModal(false)}
+        >
+          <p className="text-sm leading-relaxed">
+            This will permanently delete the note. This action cannot be
+            undone.
+          </p>
+          <div className="mt-5 flex gap-2">
+            <button
+              type="button"
+              data-autofocus
+              onClick={() => setShowDeleteModal(false)}
+              className={dialogButtonClass("secondary", isDark)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                setShowDeleteModal(false);
+                await handleDelete();
+              }}
+              disabled={isDeleting}
+              className={dialogButtonClass("danger", isDark)}
+            >
+              {isDeleting ? "Deleting..." : "Delete"}
+            </button>
           </div>
-        </div>
+        </Modal>
       )}
 
       {status && (
         <div
+          role={status.type === "error" ? "alert" : "status"}
           className={`mx-6 mt-4 rounded-xl border px-4 py-3 text-sm ${
             status.type === "success"
               ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-500"
@@ -451,23 +434,33 @@ export function NoteEditor({
       {(tags.length > 0 || isEditing) && (
         <div className="px-6 pt-4">
           <div className="flex flex-wrap items-center gap-2">
-            {tags.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => {
-                  if (isEditing) removeTag(tag);
-                }}
-                className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                  isDark
-                    ? "bg-neutral-800 text-gray-200 hover:bg-neutral-700"
-                    : "bg-gray-100 text-gray-700 hover:bg-gray-200"
-                } ${isEditing ? "cursor-pointer" : "cursor-default"}`}
-              >
-                #{tag}
-                {isEditing ? " x" : ""}
-              </button>
-            ))}
+            {tags.map((tag) =>
+              isEditing ? (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => removeTag(tag)}
+                  aria-label={`Remove tag ${tag}`}
+                  className={`cursor-pointer rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                    isDark
+                      ? "bg-neutral-800 text-gray-200 hover:bg-neutral-700"
+                      : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                  }`}
+                >
+                  #{tag}
+                  <span aria-hidden="true"> x</span>
+                </button>
+              ) : (
+                <span
+                  key={tag}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                    isDark ? "bg-neutral-800 text-gray-200" : "bg-gray-100 text-gray-700"
+                  }`}
+                >
+                  #{tag}
+                </span>
+              ),
+            )}
           </div>
           {isEditing && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -476,6 +469,7 @@ export function NoteEditor({
                 onChange={(event) => setTagInput(event.target.value)}
                 onKeyDown={handleTagKeyDown}
                 placeholder="Add tags (press Enter)..."
+                aria-label="Add tags"
                 className={`flex-1 min-w-[200px] rounded-xl border px-4 py-2 text-sm transition-colors ${
                   isDark
                     ? "bg-neutral-950 border-neutral-800 text-gray-100 placeholder:text-gray-600 focus:border-neutral-600"
@@ -534,6 +528,7 @@ export function NoteEditor({
                     : "text-gray-800 placeholder:text-gray-400"
                 }`}
                 placeholder="Start typing..."
+                aria-label="Note content"
                 autoFocus
               />
               <div className="px-8">
