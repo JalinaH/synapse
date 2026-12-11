@@ -3,6 +3,7 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import { exportNotes, importNotes } from "@/app/actions";
 import { useTheme } from "@/components/theme-provider";
+import { Modal, dialogButtonClass } from "@/components/ui/modal";
 
 type ExportNote = {
   id: string;
@@ -317,6 +318,7 @@ export function ImportExportPanel() {
           ref={fileInputRef}
           type="file"
           accept=".json,.csv,.md,.markdown"
+          aria-label="Choose a notes file to import"
           className="hidden"
           onChange={handleFileChange}
         />
@@ -370,116 +372,72 @@ export function ImportExportPanel() {
       </div>
 
       {pendingImport && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center px-6">
-          <div
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-            onClick={() => setPendingImport(null)}
-          />
-          <div
-            className={`relative z-10 w-full max-w-lg rounded-2xl border p-6 shadow-2xl ${
-              isDark
-                ? "bg-neutral-900/95 border-neutral-800 text-gray-100"
-                : "bg-white/95 border-gray-200 text-gray-900"
-            }`}
-            role="dialog"
-            aria-modal="true"
-          >
-            <div className="text-sm font-semibold mb-2">
-              Import notes
-            </div>
-            <p className="text-sm text-muted">
-              {pendingImport.notes.length.toLocaleString()} notes ready
-              to import from {pendingImport.fileName}.
-            </p>
-            <div className="mt-4 max-h-40 overflow-y-auto rounded-xl border border-border p-3 text-sm">
-              {pendingImport.notes.slice(0, 3).map((note, index) => (
-                <div key={`${note.content}-${index}`} className="mb-3">
-                  <p className="line-clamp-2">{note.content}</p>
-                  {note.tags && note.tags.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {note.tags.slice(0, 4).map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-full bg-emerald-500/10 px-2 py-1 text-[10px] font-semibold text-emerald-500"
-                        >
-                          #{tag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-              {pendingImport.notes.length > 3 && (
-                <p className="text-xs text-muted">
-                  +{pendingImport.notes.length - 3} more
-                </p>
-              )}
-            </div>
-            <div className="mt-5 flex gap-2">
-              <button
-                type="button"
-                onClick={() => setPendingImport(null)}
-                className={`flex-1 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
-                  isDark
-                    ? "text-gray-200 hover:bg-neutral-800"
-                    : "text-gray-700 hover:bg-gray-100"
-                }`}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isImporting}
-                onClick={confirmImport}
-                className={`flex-1 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
-                  isDark
-                    ? "bg-white text-black hover:bg-gray-100"
-                    : "bg-black text-white hover:bg-gray-900"
-                }`}
-              >
-                {isImporting ? "Importing..." : "Import"}
-              </button>
-            </div>
+        <Modal title="Import notes" size="lg" onClose={() => setPendingImport(null)}>
+          <p className="text-sm text-muted">
+            {pendingImport.notes.length.toLocaleString()} notes ready
+            to import from {pendingImport.fileName}.
+          </p>
+          <div className="mt-4 max-h-40 overflow-y-auto rounded-xl border border-border p-3 text-sm">
+            {pendingImport.notes.slice(0, 3).map((note, index) => (
+              <div key={`${note.content}-${index}`} className="mb-3">
+                <p className="line-clamp-2">{note.content}</p>
+                {note.tags && note.tags.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {note.tags.slice(0, 4).map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded-full bg-emerald-500/10 px-2 py-1 text-[10px] font-semibold text-emerald-500"
+                      >
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+            {pendingImport.notes.length > 3 && (
+              <p className="text-xs text-muted">
+                +{pendingImport.notes.length - 3} more
+              </p>
+            )}
           </div>
-        </div>
+          <div className="mt-5 flex gap-2">
+            <button
+              type="button"
+              onClick={() => setPendingImport(null)}
+              className={dialogButtonClass("secondary", isDark)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              data-autofocus
+              disabled={isImporting}
+              onClick={confirmImport}
+              className={dialogButtonClass("primary", isDark)}
+            >
+              {isImporting ? "Importing..." : "Import"}
+            </button>
+          </div>
+        </Modal>
       )}
 
       {status && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center px-6">
-          <div
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+        <Modal
+          title={status.type === "success" ? "Success" : "Error"}
+          titleClassName={status.type === "success" ? "text-emerald-500" : "text-red-500"}
+          role={status.type === "error" ? "alertdialog" : "dialog"}
+          onClose={() => setStatus(null)}
+        >
+          <p className="text-sm leading-relaxed">{status.message}</p>
+          <button
+            type="button"
+            className={`mt-5 w-full ${dialogButtonClass("primary", isDark)}`}
             onClick={() => setStatus(null)}
-          />
-          <div
-            className={`relative z-10 w-full max-w-sm rounded-2xl border p-6 shadow-2xl ${
-              isDark
-                ? "bg-neutral-900/95 border-neutral-800 text-gray-100"
-                : "bg-white/95 border-gray-200 text-gray-900"
-            }`}
-            role="dialog"
-            aria-modal="true"
           >
-            <div
-              className={`mb-3 text-sm font-semibold ${
-                status.type === "success" ? "text-emerald-500" : "text-red-500"
-              }`}
-            >
-              {status.type === "success" ? "Success" : "Error"}
-            </div>
-            <p className="text-sm leading-relaxed">{status.message}</p>
-            <button
-              type="button"
-              className={`mt-5 w-full rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
-                isDark
-                  ? "bg-white text-black hover:bg-gray-100"
-                  : "bg-black text-white hover:bg-gray-900"
-              }`}
-              onClick={() => setStatus(null)}
-            >
-              Close
-            </button>
-          </div>
-        </div>
+            Close
+          </button>
+        </Modal>
       )}
     </>
   );

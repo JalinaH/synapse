@@ -1,6 +1,9 @@
 /** @type {import("next").NextConfig} */
 const nextConfig = {
   reactCompiler: true,
+  // Emit a self-contained server in .next/standalone so the Docker image
+  // ships only the files the app needs, not all of node_modules.
+  output: "standalone",
   poweredByHeader: false,
   // Static headers for every response. The Content-Security-Policy needs a
   // per-request nonce, so it is set in src/proxy.ts instead.
