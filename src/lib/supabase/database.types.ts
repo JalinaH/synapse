@@ -28,6 +28,7 @@ export type Database = {
           embedding: Vector | null;
           embedding_status: "pending" | "indexed" | "failed";
           embedding_error: "credit_limit" | "empty" | "error" | null;
+          embedding_claimed_at: string | null;
           created_at: string;
         };
         Insert: {
@@ -38,6 +39,7 @@ export type Database = {
           embedding?: Vector | null;
           embedding_status?: "pending" | "indexed" | "failed";
           embedding_error?: "credit_limit" | "empty" | "error" | null;
+          embedding_claimed_at?: string | null;
           created_at?: string;
         };
         Update: {
@@ -48,6 +50,7 @@ export type Database = {
           embedding?: Vector | null;
           embedding_status?: "pending" | "indexed" | "failed";
           embedding_error?: "credit_limit" | "empty" | "error" | null;
+          embedding_claimed_at?: string | null;
           created_at?: string;
         };
         Relationships: [];
@@ -97,6 +100,33 @@ export type Database = {
         };
         Relationships: [];
       };
+      note_links: {
+        Row: {
+          source_id: string;
+          target_id: string;
+          user_id: string;
+          created_at: string;
+        };
+        // Maintained by the notes_sync_links trigger; clients cannot write.
+        Insert: never;
+        Update: never;
+        Relationships: [
+          {
+            foreignKeyName: "note_links_source_id_fkey";
+            columns: ["source_id"];
+            isOneToOne: false;
+            referencedRelation: "notes";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "note_links_target_id_fkey";
+            columns: ["target_id"];
+            isOneToOne: false;
+            referencedRelation: "notes";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       credit_ledger: {
         Row: {
           id: string;
@@ -131,6 +161,24 @@ export type Database = {
       refund_credits: {
         Args: { p_entry_id: string };
         Returns: boolean;
+      };
+      /** Service role only. */
+      consume_credits_for: {
+        Args: { p_user_id: string; p_amount?: number; p_reason?: string };
+        Returns: string;
+      };
+      /** Service role only. */
+      refund_credits_for: {
+        Args: { p_user_id: string; p_entry_id: string };
+        Returns: boolean;
+      };
+      claim_pending_embeddings: {
+        Args: { p_limit?: number; p_lease_seconds?: number };
+        Returns: { id: string; user_id: string; content: string }[];
+      };
+      extract_note_link_ids: {
+        Args: { p_content: string };
+        Returns: string[];
       };
       tier_credit_limit: {
         Args: { p_tier: string };
