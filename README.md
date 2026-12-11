@@ -67,6 +67,28 @@ pnpm dev
 | `GEMINI_API_KEY`                | Yes      | API key used for chat and embeddings.                         |
 | `GEMINI_EMBEDDING_MODEL`        | No       | Embedding model override. Defaults to `gemini-embedding-001`. |
 | `NEXT_PUBLIC_SITE_URL`          | Yes (production) | Public base URL used in confirmation-email links, e.g. `https://synapse.example.com`. Falls back to `VERCEL_URL`, then `http://localhost:3000`. |
+| `STRIPE_SECRET_KEY`             | For billing | Stripe secret key (`sk_test_…` in test mode).              |
+| `STRIPE_WEBHOOK_SECRET`         | For billing | Signing secret of the webhook endpoint (`whsec_…`).        |
+| `STRIPE_PRICE_PRO`              | For billing | Stripe price id of the monthly Pro plan.                   |
+| `STRIPE_PRICE_ULTRA`            | For billing | Stripe price id of the monthly Ultra plan.                 |
+| `SUPABASE_SERVICE_ROLE_KEY`     | For billing | Server-only key the webhook uses to set a user's tier. Never expose it to the browser. |
+
+## Billing (Stripe)
+
+Billing stays disabled (the subscribe button is greyed out) until all five billing variables are set.
+
+1. In Stripe, create two recurring monthly prices for Pro and Ultra and put their ids in `STRIPE_PRICE_PRO` and `STRIPE_PRICE_ULTRA`. The prices shown on the subscribe page are display text only; Stripe charges the price on the price id.
+2. Enable the [customer portal](https://dashboard.stripe.com/test/settings/billing/portal) and allow plan switching between the two prices and cancellation.
+3. Add a webhook endpoint at `https://<your-site>/api/stripe/webhook` for these events: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`. Put its signing secret in `STRIPE_WEBHOOK_SECRET`.
+4. Apply `supabase/migrations/20261210000300_stripe_billing.sql`.
+
+For local testing, forward events with the Stripe CLI:
+
+```bash
+stripe listen --forward-to localhost:3000/api/stripe/webhook
+```
+
+The webhook is the only thing that changes a user's `tier`. It re-reads the subscription from Stripe on every event, so out-of-order deliveries are safe.
 
 ## Expected Supabase Schema
 
