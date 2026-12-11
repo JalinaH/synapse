@@ -94,7 +94,7 @@ export function NotePageContent({
             </span>
           </div>
           {outgoingLinks.length === 0 ? (
-            <p className={isDark ? "text-gray-500" : "text-gray-400"}>
+            <p className={isDark ? "text-gray-400" : "text-gray-500"}>
               No outgoing links yet.
             </p>
           ) : (
@@ -136,7 +136,7 @@ export function NotePageContent({
             </span>
           </div>
           {backlinks.length === 0 ? (
-            <p className={isDark ? "text-gray-500" : "text-gray-400"}>
+            <p className={isDark ? "text-gray-400" : "text-gray-500"}>
               No backlinks yet.
             </p>
           ) : (
@@ -179,7 +179,7 @@ export function NotePageContent({
 
         <div className="space-y-3">
           {relatedNotes.length === 0 ? (
-            <p className={isDark ? "text-gray-500" : "text-gray-400"}>
+            <p className={isDark ? "text-gray-400" : "text-gray-500"}>
               No connections found yet.
             </p>
           ) : (
