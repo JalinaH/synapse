@@ -11,6 +11,7 @@ import {
   MAX_CHAT_HISTORY_MESSAGES,
   type CitationSource,
 } from "@/lib/helpers";
+import { stripNoteLinks } from "@/lib/note-links";
 import { checkUserRateLimit } from "@/lib/rate-limit";
 import type { AppSupabaseClient } from "@/lib/supabase/database.types";
 import { chatQuestionSchema, firstIssue, parseChatHistory } from "@/lib/validation";
@@ -39,6 +40,11 @@ export type ChatResult = {
   /** Set when the request failed. Shown as an error, never as an answer. */
   error?: string;
 };
+
+/** Note text as the model sees it: [[uuid]] link markup removed. */
+function forModel<T extends { content: string }>(notes: T[]): T[] {
+  return notes.map((note) => ({ ...note, content: stripNoteLinks(note.content) }));
+}
 
 function chatError(error: string): ChatResult {
   return { answer: "", sources: [], error };
@@ -73,7 +79,7 @@ export async function chatWithBrain(
   if (!user) return chatError("Please log in.");
   if (!(await checkUserRateLimit(supabase, user.id, "chat")))
     return chatError("You're sending messages too quickly. Please slow down.");
-  scheduleEmbeddingDrain(supabase, user.id, 2);
+  scheduleEmbeddingDrain(supabase, 2);
 
   let creditEntryId: string | null = null;
 
@@ -95,7 +101,7 @@ export async function chatWithBrain(
       const notes = await fetchRecentNotes(supabase, user.id, MAX_SUMMARY_NOTES);
       if (notes.length === 0) return freeAnswer("You don't have any notes to summarize yet.");
 
-      const contextText = buildSummaryContext(notes, MAX_SUMMARY_CONTEXT_CHARS);
+      const contextText = buildSummaryContext(forModel(notes), MAX_SUMMARY_CONTEXT_CHARS);
       if (!contextText) return freeAnswer("I couldn't find any note content to summarize.");
 
       const answer = await generateAnswer(SUMMARY_PROMPT, [historyPart, `NOTES:\n${contextText}`]);
@@ -111,7 +117,7 @@ export async function chatWithBrain(
       );
       if (!mergedNotes.length) return freeAnswer("You don't have any notes to use yet.");
 
-      const contextText = buildSummaryContext(mergedNotes, MAX_SYNTHESIS_CONTEXT_CHARS);
+      const contextText = buildSummaryContext(forModel(mergedNotes), MAX_SYNTHESIS_CONTEXT_CHARS);
       if (!contextText) return freeAnswer("I couldn't build a context from your notes.");
 
       const answer = await generateAnswer(SYNTHESIS_PROMPT, [
@@ -132,7 +138,8 @@ export async function chatWithBrain(
       );
     }
 
-    const contextText = relatedNotes.map((note) => note.content).join("\n---\n") || "No notes found.";
+    const contextText =
+      forModel(relatedNotes).map((note) => note.content).join("\n---\n") || "No notes found.";
     const answer = await generateAnswer(ANSWER_PROMPT, [
       historyPart,
       `CONTEXT:\n${contextText}`,

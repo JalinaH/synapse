@@ -47,6 +47,7 @@ import {
   deleteNote,
   importNotes,
 } from "@/app/actions";
+import { drainEmbeddingQueue } from "@/server/embedding-queue";
 
 // --- Helpers ---
 
@@ -92,16 +93,6 @@ function formData(fields: Record<string, string>) {
 async function runAfterCallbacks() {
   const callbacks = mocks.afterCallbacks.splice(0);
   for (const callback of callbacks) await callback();
-}
-
-// The background job's "which notes still need an embedding" lookup.
-function isPendingQueueQuery(query: RecordedQuery) {
-  return (
-    query.table === "notes" &&
-    query.operation === "select" &&
-    query.calls[0]?.[1] === "id, content" &&
-    getCalls(query, "limit").length > 0
-  );
 }
 
 function rpcCalls(fake: ReturnType<typeof setup>, name: string) {
@@ -176,37 +167,63 @@ describe("addNote", () => {
 // --- Background embedding job ---
 
 describe("background embedding", () => {
-  function setupPendingNote() {
+  const LINKED_ID = "0b4c9d2e-1a3f-4e5d-8c7b-9a0f1e2d3c4b";
+
+  function setupPendingNotes({
+    notes = [{ id: "n1", user_id: USER.id, content: "hello world" }],
+    updated = [{ id: "n1" }] as { id: string }[],
+    onRpc,
+  }: {
+    notes?: { id: string; user_id: string; content: string }[];
+    updated?: { id: string }[];
+    onRpc?: (name: string, args: unknown) => QueryResult | undefined;
+  } = {}) {
     return setup({
+      onRpc: (name, args) => {
+        const custom = onRpc?.(name, args);
+        if (custom) return custom;
+        if (name === "claim_pending_embeddings") return { data: notes };
+        return undefined;
+      },
       onQuery: (query) => {
         if (query.table !== "notes") return undefined;
-        if (isPendingQueueQuery(query)) {
-          return { data: [{ id: "n1", content: "hello world" }] };
-        }
         if (query.operation === "select") return { count: 0 };
-        if (query.operation === "update") return { data: [{ id: "n1" }] };
+        if (query.operation === "update") return { data: updated };
         return undefined;
       },
     });
   }
 
-  it("charges one credit and stores the embedding", async () => {
-    const fake = setupPendingNote();
+  it("claims pending notes, charges one credit and stores the embedding", async () => {
+    const fake = setupPendingNotes();
     mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [0.1, 0.2] }] });
 
     await addNote(formData({ content: "hello world" }));
     await runAfterCallbacks();
 
+    expect(rpcCalls(fake, "claim_pending_embeddings")).toHaveLength(1);
     expect(rpcCalls(fake, "consume_credits")).toHaveLength(1);
     expect(rpcCalls(fake, "refund_credits")).toHaveLength(0);
     const update = fake.queries.find((q) => q.operation === "update");
-    expect(update?.payload).toMatchObject({ embedding: [0.1, 0.2] });
+    expect(update?.payload).toMatchObject({ embedding: [0.1, 0.2], embedding_claimed_at: null });
     // Only writes if the note was not edited or indexed in the meantime.
     expect(getCalls(update!, "eq")).toContainEqual(["eq", "content", "hello world"]);
   });
 
+  it("embeds the text without [[link]] ids", async () => {
+    setupPendingNotes({
+      notes: [{ id: "n1", user_id: USER.id, content: `Ownership, see [[${LINKED_ID}]].` }],
+    });
+    mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [0.1] }] });
+
+    await addNote(formData({ content: "x" }));
+    await runAfterCallbacks();
+
+    expect(mocks.embedContent.mock.calls[0][0].contents).toBe("Ownership, see .");
+  });
+
   it("refunds the credit when the embedding API fails", async () => {
-    const fake = setupPendingNote();
+    const fake = setupPendingNotes();
     mocks.embedContent.mockRejectedValue(new Error("Gemini is down"));
 
     await addNote(formData({ content: "hello world" }));
@@ -215,26 +232,75 @@ describe("background embedding", () => {
     expect(rpcCalls(fake, "refund_credits")).toEqual([
       ["refund_credits", { p_entry_id: CREDIT_ENTRY_ID }],
     ]);
+    const statusUpdate = fake.queries.find((q) => q.operation === "update");
+    expect(statusUpdate?.payload).toMatchObject({ embedding_status: "failed", embedding_error: "error" });
   });
 
   it("refunds the credit when another worker already indexed the note", async () => {
-    const fake = setup({
-      onQuery: (query) => {
-        if (query.table !== "notes") return undefined;
-        if (isPendingQueueQuery(query)) {
-          return { data: [{ id: "n1", content: "hello world" }] };
-        }
-        if (query.operation === "select") return { count: 0 };
-        if (query.operation === "update") return { data: [] };
-        return undefined;
-      },
-    });
+    const fake = setupPendingNotes({ updated: [] });
     mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [0.1] }] });
 
     await addNote(formData({ content: "hello world" }));
     await runAfterCallbacks();
 
     expect(rpcCalls(fake, "refund_credits")).toHaveLength(1);
+  });
+
+  it("stops charging a user who runs out of credits and keeps their notes pending", async () => {
+    const fake = setupPendingNotes({
+      notes: [
+        { id: "n1", user_id: USER.id, content: "first" },
+        { id: "n2", user_id: USER.id, content: "second" },
+      ],
+      onRpc: (name) =>
+        name === "consume_credits"
+          ? { error: { message: "Monthly AI credit limit (1000) reached. Upgrade plan." } }
+          : undefined,
+    });
+
+    await addNote(formData({ content: "x" }));
+    await runAfterCallbacks();
+
+    expect(rpcCalls(fake, "consume_credits")).toHaveLength(1);
+    expect(mocks.embedContent).not.toHaveBeenCalled();
+    const statusUpdates = fake.queries.filter((q) => q.operation === "update");
+    expect(statusUpdates.map((q) => q.payload)).toEqual([
+      expect.objectContaining({ embedding_status: "pending", embedding_error: "credit_limit" }),
+      expect.objectContaining({ embedding_status: "pending", embedding_error: "credit_limit" }),
+    ]);
+  });
+});
+
+describe("drainEmbeddingQueue (scheduled worker)", () => {
+  it("charges each note's owner through the service-role credit functions", async () => {
+    const fake = createFakeSupabase({
+      user: null,
+      onQuery: (query) =>
+        query.operation === "update" ? { data: [{ id: "n1" }] } : { data: [] },
+      onRpc: (name) => {
+        if (name === "claim_pending_embeddings") {
+          return {
+            data: [
+              { id: "n1", user_id: "user-a", content: "alpha" },
+              { id: "n2", user_id: "user-b", content: "beta" },
+            ],
+          };
+        }
+        if (name === "consume_credits_for") return { data: CREDIT_ENTRY_ID };
+        return { data: [] };
+      },
+    });
+    mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [0.5] }] });
+
+    const result = await drainEmbeddingQueue(fake.client as never, 50);
+
+    expect(result).toEqual({ claimed: 2, indexed: 2 });
+    const charges = fake.rpc.mock.calls.filter(([name]) => name === "consume_credits_for");
+    expect(charges.map(([, args]) => (args as { p_user_id: string }).p_user_id)).toEqual([
+      "user-a",
+      "user-b",
+    ]);
+    expect(fake.rpc.mock.calls.some(([name]) => name === "consume_credits")).toBe(false);
   });
 });
 

@@ -1,20 +1,21 @@
 -- Row-level security and billing tests (pgTAP).
 --
--- Run against a local Supabase stack that has the full schema:
---   supabase start
---   supabase db reset        -- applies supabase/migrations
---   supabase test db
+-- Run without Docker (CI does this):
+--   pnpm test:db             -- PGlite + supabase/tests/base-schema.stub.sql
+--
+-- Or against a local Supabase stack:
+--   supabase start && supabase db reset && supabase test db
 --
 -- NOTE: the base tables (notes, profiles) and their RLS policies were created
 -- outside this repo. Until they are committed as a migration
--- (`supabase db pull`), a fresh local stack will not have them and these
--- tests cannot run.
+-- (`supabase db pull`), `pnpm test:db` uses a stub of them and a fresh local
+-- Supabase stack cannot run these tests.
 
 begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(14);
+select plan(22);
 
 -- --- Fixtures -------------------------------------------------------------
 
@@ -150,6 +151,95 @@ select is(
   (select credits_used from public.profiles where id = '11111111-1111-1111-1111-111111111111'),
   999,
   'Refunds return exactly the amount charged'
+);
+
+
+-- --- note_links (trigger-maintained backlinks) ------------------------------
+
+-- Alice links to her own note and tries to link to Bob's.
+insert into public.notes (id, user_id, content)
+values
+  ('aaaaaaaa-0000-0000-0000-000000000002', '11111111-1111-1111-1111-111111111111',
+   'see [[aaaaaaaa-0000-0000-0000-000000000001]] and [[bbbbbbbb-0000-0000-0000-000000000001]]');
+
+select results_eq(
+  $$ select target_id::text from public.note_links
+      where source_id = 'aaaaaaaa-0000-0000-0000-000000000002' $$,
+  $$ values ('aaaaaaaa-0000-0000-0000-000000000001') $$,
+  'The trigger links only to the author''s own notes'
+);
+
+update public.notes set content = 'no links any more'
+ where id = 'aaaaaaaa-0000-0000-0000-000000000002';
+select is(
+  (select count(*)::int from public.note_links
+    where source_id = 'aaaaaaaa-0000-0000-0000-000000000002'),
+  0,
+  'Editing a note rebuilds its links'
+);
+
+set local role authenticated;
+set local request.jwt.claims to
+  '{"sub": "11111111-1111-1111-1111-111111111111", "role": "authenticated"}';
+
+select throws_ok(
+  $$ insert into public.note_links (source_id, target_id, user_id)
+     values ('aaaaaaaa-0000-0000-0000-000000000001',
+             'bbbbbbbb-0000-0000-0000-000000000001',
+             '11111111-1111-1111-1111-111111111111') $$,
+  '42501',
+  null,
+  'A user cannot write note_links directly'
+);
+
+-- --- Embedding queue claims -------------------------------------------------
+
+reset role;
+insert into public.notes (id, user_id, content, embedding_status)
+values
+  ('aaaaaaaa-0000-0000-0000-000000000003', '11111111-1111-1111-1111-111111111111',
+   'alice pending', 'pending'),
+  ('bbbbbbbb-0000-0000-0000-000000000003', '22222222-2222-2222-2222-222222222222',
+   'bob pending', 'pending');
+set local role authenticated;
+set local request.jwt.claims to
+  '{"sub": "11111111-1111-1111-1111-111111111111", "role": "authenticated"}';
+
+select results_eq(
+  $$ select content from public.claim_pending_embeddings(10) order by content $$,
+  $$ values ('alice pending'), ('no links any more') $$,
+  'A user claims only their own pending notes'
+);
+
+select is(
+  (select count(*)::int from public.claim_pending_embeddings(10)),
+  0,
+  'A claimed note is not handed out again while its lease is live'
+);
+
+reset role;
+update public.notes set content = 'alice pending, edited'
+ where id = 'aaaaaaaa-0000-0000-0000-000000000003';
+select is(
+  (select embedding_claimed_at from public.notes
+    where id = 'aaaaaaaa-0000-0000-0000-000000000003'),
+  null,
+  'Editing a note releases its claim'
+);
+
+set local role authenticated;
+select throws_ok(
+  $$ select public.consume_credits_for('22222222-2222-2222-2222-222222222222', 1, 'test') $$,
+  '42501',
+  null,
+  'A user cannot charge another user''s credits'
+);
+
+select throws_ok(
+  $$ select public.refund_credits_for('22222222-2222-2222-2222-222222222222', gen_random_uuid()) $$,
+  '42501',
+  null,
+  'A user cannot call the service-role refund'
 );
 
 select * from finish();

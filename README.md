@@ -72,7 +72,8 @@ pnpm dev
 | `STRIPE_WEBHOOK_SECRET`         | For billing | Signing secret of the webhook endpoint (`whsec_…`).        |
 | `STRIPE_PRICE_PRO`              | For billing | Stripe price id of the monthly Pro plan.                   |
 | `STRIPE_PRICE_ULTRA`            | For billing | Stripe price id of the monthly Ultra plan.                 |
-| `SUPABASE_SERVICE_ROLE_KEY`     | For billing | Server-only key the webhook uses to set a user's tier. Never expose it to the browser. |
+| `SUPABASE_SERVICE_ROLE_KEY`     | For billing and the embedding worker | Server-only key used by the Stripe webhook and `/api/cron/embeddings`. Never expose it to the browser. |
+| `CRON_SECRET`                   | For the embedding worker | Shared secret for `/api/cron/embeddings`. Vercel Cron sends it automatically; other schedulers must send `Authorization: Bearer <CRON_SECRET>`. The endpoint returns 401 while it is unset. |
 
 ## Billing (Stripe)
 
@@ -116,6 +117,26 @@ Credits are consumed by embedding generation and chat operations. Usage resets b
 - `pnpm build` - Build for production.
 - `pnpm start` - Start the production server.
 - `pnpm lint` - Run ESLint.
+- `pnpm test` - Unit and action tests (Vitest).
+- `pnpm test:db` - Apply the migrations and run the pgTAP tests on PGlite (no Docker needed).
+
+## Background indexing
+
+New and edited notes are saved with `embedding_status = 'pending'` and embedded in the background:
+
+- Right after the request, using the user's own session (usually within seconds).
+- Every 5 minutes by `/api/cron/embeddings` (scheduled in `vercel.json`), using the service role. This catches notes whose request-time worker was cut off, for example when a serverless function was frozen.
+
+Both workers claim notes through `claim_pending_embeddings`, which leases each note so it is never embedded twice. Off Vercel, call the endpoint from any scheduler, for example `pg_cron` with `pg_net`:
+
+```sql
+select cron.schedule('synapse-embeddings', '*/5 * * * *', $$
+  select net.http_post(
+    url := 'https://synapse.example.com/api/cron/embeddings',
+    headers := jsonb_build_object('Authorization', 'Bearer <CRON_SECRET>')
+  )
+$$);
+```
 
 ## Docker
 

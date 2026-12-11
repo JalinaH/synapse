@@ -43,7 +43,7 @@ export async function addNote(formData: FormData) {
     });
     if (error) throw new Error(error.message);
 
-    scheduleEmbeddingDrain(supabase, user.id, BACKGROUND_EMBED_BATCH_SIZE);
+    scheduleEmbeddingDrain(supabase, BACKGROUND_EMBED_BATCH_SIZE);
     revalidateNote();
     return { success: true };
   } catch (err) {
@@ -61,7 +61,7 @@ export async function searchNotes(rawQuery: string) {
   const { supabase, user } = await getSession();
   if (!user) return [];
   if (!(await checkUserRateLimit(supabase, user.id, "embedding"))) return [];
-  scheduleEmbeddingDrain(supabase, user.id, 2);
+  scheduleEmbeddingDrain(supabase, 2);
 
   try {
     const vector = await embedText(query);
@@ -126,7 +126,7 @@ export async function updateNote(formData: FormData) {
       .eq("id", noteId);
     if (error) throw error;
 
-    scheduleEmbeddingDrain(supabase, user.id, BACKGROUND_EMBED_BATCH_SIZE);
+    scheduleEmbeddingDrain(supabase, BACKGROUND_EMBED_BATCH_SIZE);
     revalidateNote(noteId);
     return { success: true };
   } catch (err) {
@@ -174,7 +174,7 @@ export async function retryNoteIndexing(noteId: string) {
 
   const { data, error } = await supabase
     .from("notes")
-    .update({ embedding_status: "pending", embedding_error: null })
+    .update({ embedding_status: "pending", embedding_error: null, embedding_claimed_at: null })
     .eq("id", noteId)
     .eq("user_id", user.id)
     .is("embedding", null)
@@ -186,7 +186,7 @@ export async function retryNoteIndexing(noteId: string) {
   }
   if (!data || data.length === 0) return { error: "Note is already indexed." };
 
-  scheduleEmbeddingDrain(supabase, user.id, BACKGROUND_EMBED_BATCH_SIZE);
+  scheduleEmbeddingDrain(supabase, BACKGROUND_EMBED_BATCH_SIZE);
   revalidateNote(noteId);
   return { success: true };
 }

@@ -172,7 +172,6 @@ export async function importNotes(formData: FormData) {
 
   scheduleEmbeddingDrain(
     supabase,
-    user.id,
     Math.min(
       BACKGROUND_EMBED_BATCH_SIZE + notesToInsert.length,
       MAX_IMPORT_NOTES,
