@@ -14,12 +14,13 @@ pnpm dev                        # Start dev server (localhost:3000)
 pnpm build                      # Production build (standalone output)
 pnpm start                      # Serve production build
 pnpm lint                       # ESLint (flat config, Next.js core-web-vitals + TypeScript rules)
+pnpm typecheck                  # next typegen && tsc --noEmit
 pnpm test                       # Vitest: unit, action and route tests (*.test.ts, *.test.tsx with jsdom)
 pnpm test:db                    # Migrations + pgTAP tests on PGlite (no Docker)
 pnpm test:e2e                   # Playwright smoke tests
 ```
 
-CI (`.github/workflows/ci.yml`) runs lint, unit tests, database tests, build and the Playwright smoke tests on pushes to main/test/dev and on PRs.
+CI (`.github/workflows/ci.yml`) runs lint, type check, unit tests, database tests, build and the Playwright smoke tests on pushes to main/test/dev and on PRs.
 
 ## Architecture
 
@@ -76,7 +77,7 @@ When implementing a feature or fixing a bug, follow this workflow:
 1. **Pull latest**: Fetch and pull latest changes into the local `dev` branch.
 2. **Branch**: Create a new branch from `dev` (e.g., `feat/short-description` or `fix/short-description`).
 3. **Implement**: Make the code changes.
-4. **Test**: Write tests if appropriate. Run `pnpm test`, `pnpm test:db` (for SQL changes) and `pnpm lint` to verify nothing is broken.
+4. **Test**: Write tests if appropriate. Run `pnpm test`, `pnpm test:db` (for SQL changes) `pnpm lint` and `pnpm typecheck` to verify nothing is broken.
 5. **Commit & Push**: If everything passes, commit and push the branch.
 6. **PR**: Create a pull request targeting the `dev` branch.
 
