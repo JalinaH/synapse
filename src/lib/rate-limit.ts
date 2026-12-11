@@ -65,7 +65,10 @@ const MAX_TRACKED_KEYS = 10_000;
 
 // --- Pre-configured limiters ---
 
-/** Auth actions: 10 attempts per 15 minutes per IP */
+/**
+ * Auth actions: 10 attempts per 15 minutes per IP. Fallback only: the shared
+ * limit lives in src/server/auth-rate-limit.ts.
+ */
 export const authLimiter = new RateLimiter({
   maxRequests: 10,
   windowMs: 15 * 60 * 1000,

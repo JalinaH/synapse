@@ -55,7 +55,7 @@ CI (`.github/workflows/ci.yml`) runs lint, unit tests, database tests, build and
 4. **Chat**: `POST /api/chat` → history from `chat_messages` → question embedded (`RETRIEVAL_QUERY`) → `match_note_chunks` (vector + full-text, reciprocal rank fusion) → numbered context → Gemini streams the answer → only the notes cited as `[n]` are returned as sources → both turns saved.
 5. **Credits**: charged only through the `consume_credits` RPC (atomic, append-only `credit_ledger`) and refunded with `refund_credits` when the work fails. The cron worker uses the service-role variants `consume_credits_for`/`refund_credits_for`. Limits per tier: Free 1K, Pro 5K, Ultra 10K per rolling 30 days; indexing costs 1 credit per note, chat 1 per question.
 6. **Billing**: Stripe Checkout and customer portal (`src/app/actions/billing.ts`); the webhook re-reads the subscription and sets `tier` with the service role.
-7. **Rate limits**: `check_rate_limit` RPC (shared across instances), with an in-memory fallback.
+7. **Rate limits**: per user via the `check_rate_limit` RPC; sign-in/sign-up per IP via `check_ip_rate_limit` (service role, HMAC of the IP; `src/server/auth-rate-limit.ts`). Both are shared across instances, with an in-memory fallback.
 
 ### Conventions
 
@@ -88,6 +88,6 @@ See `.env.example` for the full list. Key ones:
 - `NEXT_PUBLIC_SITE_URL`: public base URL for email and Stripe redirect links
 - `GEMINI_API_KEY`: Google Gemini API key (server-only)
 - `GEMINI_EMBEDDING_MODEL`, `GEMINI_CHAT_MODEL`: optional model overrides
-- `SUPABASE_SERVICE_ROLE_KEY`: server-only; Stripe webhook and embedding cron
+- `SUPABASE_SERVICE_ROLE_KEY`: server-only; Stripe webhook, embedding cron and the shared per-IP auth limit
 - `CRON_SECRET`: protects `/api/cron/embeddings`
 - `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PRO`, `STRIPE_PRICE_ULTRA`: billing

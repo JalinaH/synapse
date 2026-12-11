@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { authLimiter, getClientIp } from "@/lib/rate-limit";
+import { getClientIp } from "@/lib/rate-limit";
+import { checkAuthRateLimit } from "@/server/auth-rate-limit";
 import { getSiteUrl } from "@/lib/site-url";
 import { createClient } from "@/lib/supabase/server";
 import {
@@ -17,7 +18,7 @@ import { getSession } from "@/server/auth";
 
 export async function signUp(formData: FormData) {
   const ip = getClientIp(await headers());
-  if (!authLimiter.check(ip))
+  if (!(await checkAuthRateLimit(ip)))
     return { error: "Too many attempts. Please try again later." };
 
   const parsed = signUpSchema.safeParse(
@@ -42,7 +43,7 @@ export async function signUp(formData: FormData) {
 
 export async function signIn(formData: FormData) {
   const ip = getClientIp(await headers());
-  if (!authLimiter.check(ip))
+  if (!(await checkAuthRateLimit(ip)))
     return { error: "Too many attempts. Please try again later." };
 
   const parsed = signInSchema.safeParse(

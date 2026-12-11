@@ -68,7 +68,7 @@ pnpm dev
 | `STRIPE_WEBHOOK_SECRET`         | For billing | Signing secret of the webhook endpoint (`whsec_…`).        |
 | `STRIPE_PRICE_PRO`              | For billing | Stripe price id of the monthly Pro plan.                   |
 | `STRIPE_PRICE_ULTRA`            | For billing | Stripe price id of the monthly Ultra plan.                 |
-| `SUPABASE_SERVICE_ROLE_KEY`     | For billing and the embedding worker | Server-only key used by the Stripe webhook and `/api/cron/embeddings`. Never expose it to the browser. |
+| `SUPABASE_SERVICE_ROLE_KEY`     | For billing, the embedding worker and shared login limits | Server-only key used by the Stripe webhook, `/api/cron/embeddings` and the per-IP sign-in/sign-up limit (without it that limit is per server instance). Never expose it to the browser. |
 | `CRON_SECRET`                   | For the embedding worker | Shared secret for `/api/cron/embeddings`. Vercel Cron sends it automatically; other schedulers must send `Authorization: Bearer <CRON_SECRET>`. The endpoint returns 401 while it is unset. |
 
 ## Billing (Stripe)

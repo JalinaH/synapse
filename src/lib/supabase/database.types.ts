@@ -291,6 +291,15 @@ export type Database = {
         Args: { p_bucket: string; p_max_requests: number; p_window_seconds: number };
         Returns: boolean;
       };
+      check_ip_rate_limit: {
+        Args: {
+          p_key_hash: string;
+          p_bucket: string;
+          p_max_requests: number;
+          p_window_seconds: number;
+        };
+        Returns: boolean;
+      };
       user_note_tags: {
         Args: Record<string, never>;
         Returns: { tag: string }[];
