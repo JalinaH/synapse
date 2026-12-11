@@ -57,18 +57,9 @@ export function extractEmbedding(result: EmbeddingResponse) {
   return result.embedding?.values || result.embeddings?.[0]?.values;
 }
 
-export function normalizeTagValue(tag: string) {
-  return tag
-    .trim()
-    .replace(/^#+/, "")
-    .replace(/\s+/g, "-")
-    .toLowerCase();
-}
+import { normalizeTags } from "@/lib/tags";
 
-export function normalizeTags(tags: string[]) {
-  const normalized = tags.map(normalizeTagValue).filter(Boolean);
-  return Array.from(new Set(normalized));
-}
+export { normalizeTagValue, normalizeTags } from "@/lib/tags";
 
 export function resolveCreditState(profile: CreditProfile, now: Date) {
   const { tier, credits: limit } = getTierConfig(profile.tier);
