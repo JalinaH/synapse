@@ -3,7 +3,6 @@
 import {
   buildCitationSources,
   buildHistoryContext,
-  buildSummaryContext,
   isSummaryRequest,
   isSynthesisRequest,
   mergeNotesById,
@@ -11,6 +10,12 @@ import {
   MAX_CHAT_HISTORY_MESSAGES,
   type CitationSource,
 } from "@/lib/helpers";
+import {
+  buildNumberedContext,
+  CITATION_INSTRUCTIONS,
+  pickCitedBlocks,
+  type ContextBlock,
+} from "@/lib/citations";
 import { stripNoteLinks } from "@/lib/note-links";
 import { checkUserRateLimit } from "@/lib/rate-limit";
 import type { AppSupabaseClient } from "@/lib/supabase/database.types";
@@ -20,19 +25,13 @@ import { ANSWER_PROMPT, SUMMARY_PROMPT, SYNTHESIS_PROMPT } from "@/server/ai/pro
 import { getSession } from "@/server/auth";
 import { consumeCredits, isCreditLimitError, refundCredit } from "@/server/credits";
 import { scheduleEmbeddingDrain } from "@/server/embedding-queue";
-import {
-  fetchKeywordFallbackNotes,
-  fetchRecentNotes,
-  matchNotes,
-  type MatchedNote,
-} from "@/server/retrieval";
+import { fetchKeywordFallbackNotes, fetchRecentNotes, searchChunks } from "@/server/retrieval";
 
-const MAX_SUMMARY_CONTEXT_CHARS = 20000;
+const MAX_CONTEXT_CHARS = 20000;
 const MAX_SUMMARY_NOTES = 100;
-const MAX_SYNTHESIS_CONTEXT_CHARS = 20000;
 const MAX_SYNTHESIS_NOTES = 40;
 const SYNTHESIS_MATCH = { threshold: 0.2, count: 15 };
-const ANSWER_MATCH = { threshold: 0.3, count: 5 };
+const ANSWER_MATCH = { threshold: 0.3, count: 8 };
 
 export type ChatResult = {
   answer: string;
@@ -41,29 +40,54 @@ export type ChatResult = {
   error?: string;
 };
 
+function chatError(error: string): ChatResult {
+  return { answer: "", sources: [], error };
+}
+
 /** Note text as the model sees it: [[uuid]] link markup removed. */
 function forModel<T extends { content: string }>(notes: T[]): T[] {
   return notes.map((note) => ({ ...note, content: stripNoteLinks(note.content) }));
 }
 
-function chatError(error: string): ChatResult {
-  return { answer: "", sources: [], error };
-}
-
-/** Vector search for the question; logs and returns [] on any failure. */
+/** Hybrid chunk search for the question; logs and returns [] on any failure. */
 async function retrieve(
   supabase: AppSupabaseClient,
   question: string,
   match: { threshold: number; count: number },
   label: string,
-): Promise<MatchedNote[]> {
+): Promise<ContextBlock[]> {
   try {
-    const vector = await embedText(question);
-    return vector ? await matchNotes(supabase, vector, match) : [];
+    const vector = await embedText(question, "RETRIEVAL_QUERY");
+    return vector ? await searchChunks(supabase, vector, question, match) : [];
   } catch (error) {
     console.error(`${label} retrieval error:`, error);
     return [];
   }
+}
+
+/**
+ * Asks the model with a numbered context and returns the answer with only
+ * the notes it cited as sources.
+ */
+async function answerWithCitations(
+  systemPrompt: string,
+  historyPart: string,
+  blocks: ContextBlock[],
+  question: string,
+  { includeQuestion = true } = {},
+): Promise<ChatResult> {
+  const { text, used } = buildNumberedContext(forModel(blocks), MAX_CONTEXT_CHARS);
+  const parts = [historyPart, `CONTEXT:\n${text || "No notes found."}`];
+  if (includeQuestion) parts.push(`QUESTION:\n${question}`);
+
+  const answer = await generateAnswer(`${systemPrompt} ${CITATION_INSTRUCTIONS}`, parts);
+  const cited = pickCitedBlocks(answer, used);
+  const labels = new Map(cited.map((block) => [block.id, block.label]));
+  const sources = buildCitationSources(cited, question).map((source) => ({
+    ...source,
+    label: labels.get(source.id),
+  }));
+  return { answer, sources };
 }
 
 export async function chatWithBrain(
@@ -99,53 +123,29 @@ export async function chatWithBrain(
 
     if (isSummaryRequest(userQuestion)) {
       const notes = await fetchRecentNotes(supabase, user.id, MAX_SUMMARY_NOTES);
-      if (notes.length === 0) return freeAnswer("You don't have any notes to summarize yet.");
-
-      const contextText = buildSummaryContext(forModel(notes), MAX_SUMMARY_CONTEXT_CHARS);
-      if (!contextText) return freeAnswer("I couldn't find any note content to summarize.");
-
-      const answer = await generateAnswer(SUMMARY_PROMPT, [historyPart, `NOTES:\n${contextText}`]);
-      return { answer, sources: buildCitationSources(notes, userQuestion) };
+      if (!notes.some((note) => note.content.trim())) {
+        return freeAnswer("You don't have any notes to summarize yet.");
+      }
+      return await answerWithCitations(SUMMARY_PROMPT, historyPart, notes, userQuestion, {
+        includeQuestion: false,
+      });
     }
 
     if (isSynthesisRequest(userQuestion)) {
-      const relatedNotes = await retrieve(supabase, userQuestion, SYNTHESIS_MATCH, "Synthesis");
-      const recentNotes = await fetchRecentNotes(supabase, user.id, MAX_SYNTHESIS_NOTES);
-      const mergedNotes = mergeNotesById<{ id: string; content: string; similarity?: number }>(
-        relatedNotes,
-        recentNotes,
-      );
-      if (!mergedNotes.length) return freeAnswer("You don't have any notes to use yet.");
-
-      const contextText = buildSummaryContext(forModel(mergedNotes), MAX_SYNTHESIS_CONTEXT_CHARS);
-      if (!contextText) return freeAnswer("I couldn't build a context from your notes.");
-
-      const answer = await generateAnswer(SYNTHESIS_PROMPT, [
-        historyPart,
-        `NOTES:\n${contextText}`,
-        `QUESTION:\n${userQuestion}`,
-      ]);
-      return { answer, sources: buildCitationSources(mergedNotes, userQuestion) };
+      const related = await retrieve(supabase, userQuestion, SYNTHESIS_MATCH, "Synthesis");
+      const recent = await fetchRecentNotes(supabase, user.id, MAX_SYNTHESIS_NOTES);
+      const blocks = mergeNotesById<ContextBlock>(related, recent);
+      if (!blocks.some((block) => block.content.trim())) {
+        return freeAnswer("You don't have any notes to use yet.");
+      }
+      return await answerWithCitations(SYNTHESIS_PROMPT, historyPart, blocks, userQuestion);
     }
 
-    let relatedNotes = await retrieve(supabase, userQuestion, ANSWER_MATCH, "Chat");
-    if (!relatedNotes.length) {
-      relatedNotes = await fetchKeywordFallbackNotes(
-        supabase,
-        user.id,
-        userQuestion,
-        ANSWER_MATCH.count,
-      );
+    let blocks = await retrieve(supabase, userQuestion, ANSWER_MATCH, "Chat");
+    if (!blocks.length) {
+      blocks = await fetchKeywordFallbackNotes(supabase, user.id, userQuestion, ANSWER_MATCH.count);
     }
-
-    const contextText =
-      forModel(relatedNotes).map((note) => note.content).join("\n---\n") || "No notes found.";
-    const answer = await generateAnswer(ANSWER_PROMPT, [
-      historyPart,
-      `CONTEXT:\n${contextText}`,
-      `QUESTION:\n${userQuestion}`,
-    ]);
-    return { answer, sources: buildCitationSources(relatedNotes, userQuestion) };
+    return await answerWithCitations(ANSWER_PROMPT, historyPart, blocks, userQuestion);
   } catch (err) {
     console.error("Chat failed:", err);
 

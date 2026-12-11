@@ -9,7 +9,7 @@ import { embedText } from "@/server/ai/gemini";
 import { getSession } from "@/server/auth";
 import { assertCreditsAvailable, checkCharLimit, checkNoteLimit } from "@/server/credits";
 import { BACKGROUND_EMBED_BATCH_SIZE, scheduleEmbeddingDrain } from "@/server/embedding-queue";
-import { fetchKeywordFallbackNotes, matchNotes } from "@/server/retrieval";
+import { bestChunkPerNote, fetchKeywordFallbackNotes, searchChunks } from "@/server/retrieval";
 
 const SEARCH_MATCH_THRESHOLD = 0.3;
 const SEARCH_MATCH_COUNT = 5;
@@ -64,14 +64,19 @@ export async function searchNotes(rawQuery: string) {
   scheduleEmbeddingDrain(supabase, 2);
 
   try {
-    const vector = await embedText(query);
+    const vector = await embedText(query, "RETRIEVAL_QUERY");
     if (!vector) return [];
 
-    const relatedNotes = await matchNotes(supabase, vector, {
+    // Hybrid (vector + full-text) over chunks; one result per note, showing
+    // the passage that matched.
+    const chunks = await searchChunks(supabase, vector, query, {
       threshold: SEARCH_MATCH_THRESHOLD,
-      count: SEARCH_MATCH_COUNT,
+      count: SEARCH_MATCH_COUNT * 3,
     });
-    if (relatedNotes.length > 0) return relatedNotes;
+    const results = bestChunkPerNote(chunks)
+      .slice(0, SEARCH_MATCH_COUNT)
+      .map(({ id, content, similarity }) => ({ id, content, similarity }));
+    if (results.length > 0) return results;
 
     return await fetchKeywordFallbackNotes(supabase, user.id, query, SEARCH_MATCH_COUNT);
   } catch (error) {

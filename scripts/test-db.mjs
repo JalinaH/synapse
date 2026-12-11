@@ -47,7 +47,11 @@ for (const testFile of sqlFiles(testsDir)) {
   let output;
   try {
     const results = await db.exec(sql);
-    output = results.flatMap((r) => r.rows.map((row) => Object.values(row).join(" "))).join("\n");
+    output = results
+      .flatMap((r) => r.rows.map((row) => Object.values(row).join(" ")))
+      // Keep TAP output; drop rows from fixture statements.
+      .filter((line) => /^(ok|not ok|1\.\.|#)/.test(line))
+      .join("\n");
   } catch (error) {
     console.error(`✗ ${testFile}: ${error.message}`);
     failed = true;

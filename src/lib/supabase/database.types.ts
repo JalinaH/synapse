@@ -100,6 +100,22 @@ export type Database = {
         };
         Relationships: [];
       };
+      note_chunks: {
+        Row: {
+          id: string;
+          note_id: string;
+          user_id: string;
+          chunk_index: number;
+          content: string;
+          embedding: Vector;
+          fts: unknown;
+          created_at: string;
+        };
+        // Written only by store_note_embeddings.
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       note_links: {
         Row: {
           source_id: string;
@@ -175,6 +191,33 @@ export type Database = {
       claim_pending_embeddings: {
         Args: { p_limit?: number; p_lease_seconds?: number };
         Returns: { id: string; user_id: string; content: string }[];
+      };
+      store_note_embeddings: {
+        Args: {
+          p_note_id: string;
+          p_content: string;
+          p_embedding: Vector;
+          p_chunks: Json;
+        };
+        Returns: boolean;
+      };
+      match_note_chunks: {
+        Args: {
+          query_embedding: Vector;
+          query_text: string;
+          match_threshold?: number;
+          match_count?: number;
+          candidate_count?: number;
+          rrf_k?: number;
+        };
+        Returns: {
+          chunk_id: string;
+          note_id: string;
+          chunk_index: number;
+          content: string;
+          similarity: number;
+          score: number;
+        }[];
       };
       extract_note_link_ids: {
         Args: { p_content: string };

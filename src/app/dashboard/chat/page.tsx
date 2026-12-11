@@ -31,6 +31,8 @@ interface Source {
   similarity: number;
   snippet?: string;
   highlight?: string;
+  /** Citation number used in the answer text. */
+  label?: number;
 }
 
 type Message = {
@@ -713,6 +715,7 @@ export default function ChatPage() {
                           }`}
                           title={source.snippet || source.content}
                         >
+                          {source.label ? `[${source.label}] ` : ""}
                           {(source.snippet || source.content).substring(0, 24)}
                           {(source.snippet || source.content).length > 24
                             ? "..."

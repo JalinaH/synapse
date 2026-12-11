@@ -4,21 +4,43 @@ import { rankKeywordFallbackNotes } from "@/lib/helpers";
 const KEYWORD_FALLBACK_NOTE_CANDIDATES = 200;
 export const KEYWORD_FALLBACK_MATCH_COUNT = 5;
 
-export type MatchedNote = { id: string; content: string; similarity: number };
+export type ChunkMatch = {
+  /** Note id; citations and links point at the note. */
+  id: string;
+  chunkId: string;
+  content: string;
+  similarity: number;
+};
 
-/** Vector search over the caller's notes (match_notes is scoped to auth.uid()). */
-export async function matchNotes(
+/**
+ * Hybrid search over the caller's note chunks: vector similarity and
+ * Postgres full-text search, merged with reciprocal rank fusion.
+ */
+export async function searchChunks(
   supabase: AppSupabaseClient,
   vector: number[],
+  queryText: string,
   { threshold, count }: { threshold: number; count: number },
-): Promise<MatchedNote[]> {
-  const { data, error } = await supabase.rpc("match_notes", {
+): Promise<ChunkMatch[]> {
+  const { data, error } = await supabase.rpc("match_note_chunks", {
     query_embedding: vector,
+    query_text: queryText,
     match_threshold: threshold,
     match_count: count,
   });
   if (error) throw new Error("Database error");
-  return data ?? [];
+  return (data ?? []).map((row) => ({
+    id: row.note_id,
+    chunkId: row.chunk_id,
+    content: row.content,
+    similarity: row.similarity,
+  }));
+}
+
+/** Keeps the best-ranked chunk per note. */
+export function bestChunkPerNote<T extends { id: string }>(chunks: T[]): T[] {
+  const seen = new Set<string>();
+  return chunks.filter((chunk) => !seen.has(chunk.id) && seen.add(chunk.id));
 }
 
 /** Keyword search over the user's most recent notes, used when vectors miss. */
