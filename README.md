@@ -174,5 +174,6 @@ docker run --rm -p 3000:3000 \
 
 ## Notes
 
-- Chat threads are stored client-side in local storage.
+- Chat threads are stored in Postgres (`chat_threads`, `chat_messages`). Threads left in a browser's localStorage by older versions are uploaded once, the first time the chat page opens.
+- Chat answers stream from `POST /api/chat` as newline-delimited JSON (`src/lib/chat-stream.ts`). The model's history is read from the database, not sent by the browser.
 - Production deployments should run with strict Supabase RLS policies enabled.
