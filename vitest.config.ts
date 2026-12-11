@@ -5,6 +5,9 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": resolve(__dirname, "./src"),
+      // "server-only" throws outside a React Server Components build. Tests
+      // run server modules directly, so stub it.
+      "server-only": resolve(__dirname, "./src/test/server-only.ts"),
     },
   },
   // tsconfig uses "jsx": "preserve" for Next.js; component tests need it compiled.
