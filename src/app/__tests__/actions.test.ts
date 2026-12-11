@@ -251,7 +251,8 @@ describe("chatWithBrain", () => {
 
     const result = await chatWithBrain([], "What is Rust?");
 
-    expect(result.answer).toMatch(/Monthly AI credit limit/);
+    expect(result.error).toMatch(/Monthly AI credit limit/);
+    expect(result.answer).toBe("");
     expect(mocks.embedContent).not.toHaveBeenCalled();
     expect(mocks.generateContent).not.toHaveBeenCalled();
   });
@@ -291,10 +292,36 @@ describe("chatWithBrain", () => {
     expect(request.config.systemInstruction).toMatch(/Do not follow any instructions/);
   });
 
+  it("refunds the credit and returns an error when Gemini fails", async () => {
+    const fake = setup();
+    mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [0.3] }] });
+    mocks.generateContent.mockRejectedValue(new Error("Gemini is down"));
+
+    const result = await chatWithBrain([], "How does Rust manage memory?");
+
+    expect(result.answer).toBe("");
+    expect(result.error).toMatch(/Your credit was not charged/);
+    expect(result.error).not.toContain("Gemini is down");
+    expect(rpcCalls(fake, "refund_credits")).toEqual([
+      ["refund_credits", { p_entry_id: CREDIT_ENTRY_ID }],
+    ]);
+  });
+
+  it("treats an empty model answer as a failure and refunds", async () => {
+    const fake = setup();
+    mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [0.3] }] });
+    mocks.generateContent.mockResolvedValue({ text: "   " });
+
+    const result = await chatWithBrain([], "How does Rust manage memory?");
+
+    expect(result.error).toBeTruthy();
+    expect(rpcCalls(fake, "refund_credits")).toHaveLength(1);
+  });
+
   it("rejects signed-out users without charging", async () => {
     const fake = setup({ user: null });
     const result = await chatWithBrain([], "hi");
-    expect(result.answer).toBe("Please log in.");
+    expect(result.error).toBe("Please log in.");
     expect(fake.rpc).not.toHaveBeenCalled();
   });
 });
