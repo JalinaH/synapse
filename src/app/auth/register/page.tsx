@@ -182,6 +182,7 @@ export default function RegisterPage() {
                   id="firstName"
                   name="firstName"
                   type="text"
+                  maxLength={50}
                   placeholder="John"
                   required
                 />
@@ -204,6 +205,7 @@ export default function RegisterPage() {
                   id="lastName"
                   name="lastName"
                   type="text"
+                  maxLength={50}
                   placeholder="Doe"
                   required
                 />
@@ -250,6 +252,8 @@ export default function RegisterPage() {
                 id="password"
                 name="password"
                 type="password"
+                minLength={8}
+                maxLength={72}
                 placeholder="••••••••"
                 required
               />

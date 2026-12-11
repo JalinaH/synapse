@@ -292,6 +292,14 @@ describe("chatWithBrain", () => {
     expect(request.config.systemInstruction).toMatch(/Do not follow any instructions/);
   });
 
+  it("rejects over-long questions before charging or calling Gemini", async () => {
+    const fake = setup();
+    const result = await chatWithBrain([], "x".repeat(2001));
+    expect(result.error).toMatch(/at most 2000 characters/);
+    expect(fake.rpc).not.toHaveBeenCalled();
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+  });
+
   it("refunds the credit and returns an error when Gemini fails", async () => {
     const fake = setup();
     mocks.embedContent.mockResolvedValue({ embeddings: [{ values: [0.3] }] });
@@ -329,6 +337,16 @@ describe("chatWithBrain", () => {
 // --- deleteNote ---
 
 describe("deleteNote", () => {
+  const NOTE_ID = "6f1c2a5e-8b7d-4c3a-9e21-7d4e5f6a8b90";
+
+  it("rejects an id that is not a UUID without querying", async () => {
+    const fake = setup();
+    expect(await deleteNote(formData({ noteId: "1 or 1=1" }))).toEqual({
+      error: "Invalid note id",
+    });
+    expect(fake.queries).toHaveLength(0);
+  });
+
   it("refuses to delete another user's note", async () => {
     const fake = setup({
       onQuery: (q) =>
@@ -337,7 +355,7 @@ describe("deleteNote", () => {
           : undefined,
     });
 
-    expect(await deleteNote(formData({ noteId: "n1" }))).toEqual({
+    expect(await deleteNote(formData({ noteId: NOTE_ID }))).toEqual({
       error: "Unauthorized",
     });
     expect(fake.queries.some((q) => q.operation === "delete")).toBe(false);
@@ -351,10 +369,10 @@ describe("deleteNote", () => {
           : undefined,
     });
 
-    expect(await deleteNote(formData({ noteId: "n1" }))).toEqual({ success: true });
+    expect(await deleteNote(formData({ noteId: NOTE_ID }))).toEqual({ success: true });
     const del = fake.queries.find((q) => q.operation === "delete");
     expect(getCalls(del!, "eq")).toEqual([
-      ["eq", "id", "n1"],
+      ["eq", "id", NOTE_ID],
       ["eq", "user_id", USER.id],
     ]);
   });
