@@ -124,22 +124,26 @@ export default async function ProfilePage({
               )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div className="space-y-2">
-                  <label className="text-sm font-medium text-(--muted)">
+                  <label htmlFor="profile-first-name" className="text-sm font-medium text-(--muted)">
                     First Name
                   </label>
                   <input
+                    id="profile-first-name"
                     name="firstName"
+                    autoComplete="given-name"
                     maxLength={MAX_NAME_CHARS}
                     defaultValue={profile?.first_name || ""}
                     className="w-full p-2.5 border border-(--border) rounded-lg bg-background text-foreground focus:ring-2 focus:ring-foreground focus:border-transparent outline-none transition"
                   />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-sm font-medium text-(--muted)">
+                  <label htmlFor="profile-last-name" className="text-sm font-medium text-(--muted)">
                     Last Name
                   </label>
                   <input
+                    id="profile-last-name"
                     name="lastName"
+                    autoComplete="family-name"
                     maxLength={MAX_NAME_CHARS}
                     defaultValue={profile?.last_name || ""}
                     className="w-full p-2.5 border border-(--border) rounded-lg bg-background text-foreground focus:ring-2 focus:ring-foreground focus:border-transparent outline-none transition"
@@ -148,10 +152,12 @@ export default async function ProfilePage({
               </div>
 
               <div className="space-y-2">
-                <label className="text-sm font-medium text-(--muted)">
+                <p id="profile-email-label" className="text-sm font-medium text-(--muted)">
                   Email Address
-                </label>
-                <div className="flex items-center gap-3 w-full p-2.5 border border-(--border) bg-background rounded-lg text-(--muted) cursor-not-allowed">
+                </p>
+                <div
+                  aria-labelledby="profile-email-label"
+                  className="flex items-center gap-3 w-full p-2.5 border border-(--border) bg-background rounded-lg text-(--muted) cursor-not-allowed">
                   <Mail size={16} />
                   <span>{user.email}</span>
                 </div>

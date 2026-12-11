@@ -109,6 +109,8 @@ export function LinkAutocomplete({
           : "bg-white border-gray-200"
       } ${className || "mt-3"}`}
       style={style}
+      role="region"
+      aria-label="Mention note"
     >
       <div className="text-[11px] uppercase tracking-wide text-muted px-1 pb-2">
         Mention note
@@ -118,6 +120,7 @@ export function LinkAutocomplete({
           value={query === null ? "" : filter}
           onChange={(event) => setFilter(event.target.value)}
           placeholder="Search notes..."
+          aria-label="Search notes to link"
           className={`w-full rounded-lg border px-3 py-2 text-xs transition-colors ${
             isDark
               ? "bg-neutral-950 border-neutral-800 text-gray-100 placeholder:text-gray-600 focus:border-neutral-600"
@@ -126,7 +129,7 @@ export function LinkAutocomplete({
         />
       </div>
       {suggestions.length === 0 ? (
-        <p className="text-xs text-muted px-1 py-1">
+        <p className="text-xs text-muted px-1 py-1" role="status">
           No matching notes.
         </p>
       ) : (
