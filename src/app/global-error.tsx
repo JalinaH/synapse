@@ -1,12 +1,16 @@
 "use client";
 
+import { useReportError, type BoundaryError } from "@/lib/report-error";
+
 export default function GlobalError({
   error,
   reset,
 }: {
-  error: Error & { digest?: string };
+  error: BoundaryError;
   reset: () => void;
 }) {
+  useReportError(error, "global");
+
   return (
     <html lang="en">
       <body
@@ -28,6 +32,19 @@ export default function GlobalError({
           <p style={{ color: "#9ca3af", marginBottom: "1.5rem" }}>
             An unexpected error occurred. Please try again.
           </p>
+          {error.digest && (
+            <p
+              style={{
+                color: "#6b7280",
+                fontFamily: "ui-monospace, monospace",
+                fontSize: "0.75rem",
+                marginTop: "-1rem",
+                marginBottom: "1.5rem",
+              }}
+            >
+              Error reference: {error.digest}
+            </p>
+          )}
           <button
             onClick={reset}
             style={{
