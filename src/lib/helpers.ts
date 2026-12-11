@@ -90,6 +90,20 @@ export function resolveCreditState(profile: CreditProfile, now: Date) {
   };
 }
 
+// What to show the user about their credit cycle. The database resets usage
+// lazily, on the first charge after the 30-day cycle ends (consume_credits), so
+// a lapsed cycle still has last cycle's credits_used stored. Report it as 0.
+// resetsAt is null when the cycle has lapsed: the next AI request starts a new
+// one.
+export function getCreditCycleSummary(profile: CreditProfile, now: Date) {
+  const state = resolveCreditState(profile, now);
+  const resetsAt =
+    state.isNewCycle || !state.billingStartRaw
+      ? null
+      : new Date(new Date(state.billingStartRaw).getTime() + CREDIT_RESET_MS);
+  return { tier: state.tier, used: state.normalizedUsage, limit: state.limit, resetsAt };
+}
+
 // Broad "summarize everything" questions. A question that names a topic
 // ("summarize my notes about Rust", "what do my notes say about X") is not a
 // summary request: it goes through normal retrieval instead.
