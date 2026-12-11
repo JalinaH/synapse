@@ -78,13 +78,18 @@ export function TagFilterBar({
 
   return (
     <div className="mt-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-semibold text-muted">
+      <div
+        className="flex flex-wrap items-center gap-2"
+        role="group"
+        aria-labelledby="tag-filter-label"
+      >
+        <span id="tag-filter-label" className="text-xs font-semibold text-muted">
           Filter by tag
         </span>
         <button
           type="button"
           onClick={() => updateTags([])}
+          aria-pressed={selectedTags.length === 0}
           className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
             selectedTags.length === 0
               ? "bg-emerald-500 text-white"
@@ -98,9 +103,11 @@ export function TagFilterBar({
             key={tag}
             type="button"
             onClick={() => removeTag(tag)}
+            aria-label={`Remove filter ${tag}`}
             className="rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-500 transition-colors hover:bg-emerald-500/20"
           >
-            #{tag} x
+            #{tag}
+            <span aria-hidden="true"> x</span>
           </button>
         ))}
       </div>
@@ -111,6 +118,7 @@ export function TagFilterBar({
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={handleKeyDown}
           placeholder="Search tags (press Enter)..."
+          aria-label="Filter by tag"
           className="w-full rounded-xl border px-4 py-2 text-sm transition-colors bg-surface border-border text-foreground placeholder:text-muted outline-none focus:border-emerald-500/60"
         />
         {normalizedInput && suggestions.length > 0 && (
@@ -124,6 +132,7 @@ export function TagFilterBar({
                   key={tag}
                   type="button"
                   onClick={() => addTag(tag)}
+                  aria-label={`Filter by ${tag}`}
                   className="rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-500 transition-colors hover:bg-emerald-500/20"
                 >
                   #{tag}
@@ -133,7 +142,7 @@ export function TagFilterBar({
           </div>
         )}
         {normalizedInput && suggestions.length === 0 && (
-          <div className="mt-2 text-xs text-muted">
+          <div className="mt-2 text-xs text-muted" role="status">
             No suggestions. Press Enter to filter by #{normalizedInput}.
           </div>
         )}
