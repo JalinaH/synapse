@@ -125,7 +125,7 @@ Credits are consumed by embedding generation and chat operations. Usage resets b
 New and edited notes are saved with `embedding_status = 'pending'` and embedded in the background:
 
 - Right after the request, using the user's own session (usually within seconds).
-- Every 5 minutes by `/api/cron/embeddings` (scheduled in `vercel.json`), using the service role. This catches notes whose request-time worker was cut off, for example when a serverless function was frozen.
+- By `/api/cron/embeddings`, using the service role. This catches notes whose request-time worker was cut off, for example when a serverless function was frozen. `vercel.json` runs it daily, because Vercel's Hobby plan allows only daily crons. On Vercel Pro, change the schedule to `*/5 * * * *`; anywhere else, use the `pg_cron` example below.
 
 Both workers claim notes through `claim_pending_embeddings`, which leases each note so it is never embedded twice. Off Vercel, call the endpoint from any scheduler, for example `pg_cron` with `pg_net`:
 

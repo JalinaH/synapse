@@ -11,7 +11,8 @@ import { consumeCredits, isCreditLimitError, refundCredit } from "@/server/credi
  * Notes are saved with embedding_status = 'pending'. Two workers drain them:
  *   - scheduleEmbeddingDrain() runs right after a user's request, with that
  *     user's session, so new notes are usually searchable within seconds;
- *   - drainEmbeddingQueue() runs on a schedule (/api/cron/embeddings) with
+ *   - drainEmbeddingQueue() runs on a schedule (/api/cron/embeddings; see
+ *     README "Background indexing") with
  *     the service role and picks up anything the first worker missed, such as
  *     notes whose serverless function was frozen before it finished.
  * Both claim notes through claim_pending_embeddings, which leases each note
