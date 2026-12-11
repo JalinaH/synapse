@@ -18,6 +18,7 @@ import {
 import Markdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import { useTheme } from "@/components/theme-provider";
+import { Modal, dialogButtonClass } from "@/components/ui/modal";
 import { createClient } from "@/lib/supabase/client";
 import { MAX_CHAT_QUESTION_CHARS } from "@/lib/validation";
 import {
@@ -244,6 +245,8 @@ export default function ChatPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const { theme } = useTheme();
   const isDark = theme === "dark";
+  const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
 
   const activeThread = useMemo(
     () => threads.find((thread) => thread.id === activeThreadId) || null,
@@ -325,11 +328,7 @@ export default function ChatPage() {
     if (activate) setActiveThreadId(thread.id);
   }
 
-  function renameThread(threadId: string) {
-    const thread = threads.find((item) => item.id === threadId);
-    if (!thread) return;
-    const nextTitle = window.prompt("Rename thread", thread.title);
-    if (!nextTitle) return;
+  function renameThread(threadId: string, nextTitle: string) {
     const title = clipText(nextTitle.trim(), 80);
     if (!title) return;
 
@@ -361,13 +360,6 @@ export default function ChatPage() {
   }
 
   function deleteThread(threadId: string) {
-    const thread = threads.find((item) => item.id === threadId);
-    if (!thread) return;
-    const shouldDelete = window.confirm(
-      `Delete "${thread.title}"? This cannot be undone.`,
-    );
-    if (!shouldDelete) return;
-
     let nextActiveThreadId: string | null = null;
     setThreads((prev) => {
       const remaining = prev.filter((item) => item.id !== threadId);
@@ -523,16 +515,7 @@ export default function ChatPage() {
             return (
               <div
                 key={thread.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => setActiveThreadId(thread.id)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    setActiveThreadId(thread.id);
-                  }
-                }}
-                className={`w-full cursor-pointer text-left rounded-xl border p-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                className={`w-full rounded-xl border p-3 transition-colors focus-within:ring-2 focus-within:ring-emerald-500/50 ${
                   isActive
                     ? isDark
                       ? "border-emerald-500/50 bg-neutral-800"
@@ -543,7 +526,12 @@ export default function ChatPage() {
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveThreadId(thread.id)}
+                    aria-current={isActive ? "true" : undefined}
+                    className="min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-none"
+                  >
                     <p className="text-sm font-semibold truncate">
                       {thread.title}
                     </p>
@@ -562,20 +550,19 @@ export default function ChatPage() {
                       )}
                       <span
                         className={`text-[10px] ${
-                          isDark ? "text-gray-500" : "text-gray-400"
+                          isDark ? "text-gray-400" : "text-gray-500"
                         }`}
                       >
                         {formatShortDate(thread.updatedAt)}
                       </span>
                     </div>
-                  </div>
+                  </button>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        toggleThreadPin(thread.id);
-                      }}
+                      onClick={() => toggleThreadPin(thread.id)}
+                      aria-label={`${thread.pinned ? "Unpin" : "Pin"} thread ${thread.title}`}
+                      aria-pressed={thread.pinned}
                       className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
                         isDark
                           ? "border-neutral-700 text-gray-300 hover:border-amber-500/40"
@@ -587,10 +574,8 @@ export default function ChatPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        renameThread(thread.id);
-                      }}
+                      onClick={() => setRenameTarget({ id: thread.id, title: thread.title })}
+                      aria-label={`Rename thread ${thread.title}`}
                       className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
                         isDark
                           ? "border-neutral-700 text-gray-300 hover:border-neutral-500"
@@ -602,10 +587,8 @@ export default function ChatPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        deleteThread(thread.id);
-                      }}
+                      onClick={() => setDeleteTarget({ id: thread.id, title: thread.title })}
+                      aria-label={`Delete thread ${thread.title}`}
                       className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
                         isDark
                           ? "border-neutral-700 text-red-400 hover:border-red-500/40"
@@ -645,7 +628,12 @@ export default function ChatPage() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 space-y-4">
+        <div
+          className="flex-1 overflow-y-auto p-6 space-y-4"
+          role="log"
+          aria-live="polite"
+          aria-label="Conversation"
+        >
           {activeMessages.map((msg) => (
             <div
               key={msg.id}
@@ -776,6 +764,7 @@ export default function ChatPage() {
               onChange={(e) => setInput(e.target.value)}
               maxLength={MAX_CHAT_QUESTION_CHARS}
               placeholder="Continue this thread..."
+              aria-label="Message"
               className={`flex-1 p-4 rounded-xl border transition-colors ${
                 isDark
                   ? "bg-neutral-950 border-neutral-800 text-gray-100 placeholder:text-gray-500 focus:border-neutral-600"
@@ -799,6 +788,81 @@ export default function ChatPage() {
           </form>
         </div>
       </div>
+
+      {renameTarget && (
+        <Modal title="Rename thread" onClose={() => setRenameTarget(null)}>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const title = new FormData(event.currentTarget).get("title");
+              renameThread(renameTarget.id, typeof title === "string" ? title : "");
+              setRenameTarget(null);
+            }}
+          >
+            <label htmlFor="rename-thread-title" className="sr-only">
+              Thread title
+            </label>
+            <input
+              id="rename-thread-title"
+              name="title"
+              data-autofocus
+              defaultValue={renameTarget.title}
+              maxLength={80}
+              required
+              className={`w-full rounded-xl border px-3 py-2 text-sm outline-none ${
+                isDark
+                  ? "bg-neutral-950 border-neutral-800 text-gray-100 focus:border-neutral-600"
+                  : "bg-gray-50 border-gray-200 text-gray-900 focus:border-gray-400"
+              }`}
+            />
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setRenameTarget(null)}
+                className={dialogButtonClass("secondary", isDark)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className={dialogButtonClass("primary", isDark)}>
+                Save
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {deleteTarget && (
+        <Modal
+          title="Delete thread"
+          titleClassName="text-red-500"
+          role="alertdialog"
+          onClose={() => setDeleteTarget(null)}
+        >
+          <p className="text-sm leading-relaxed">
+            Delete &ldquo;{deleteTarget.title}&rdquo;? This cannot be undone.
+          </p>
+          <div className="mt-5 flex gap-2">
+            <button
+              type="button"
+              data-autofocus
+              onClick={() => setDeleteTarget(null)}
+              className={dialogButtonClass("secondary", isDark)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                deleteThread(deleteTarget.id);
+                setDeleteTarget(null);
+              }}
+              className={dialogButtonClass("danger", isDark)}
+            >
+              Delete
+            </button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
