@@ -1,9 +1,22 @@
 import { createClient } from "@/lib/supabase/server";
-import { updateProfile, signOut } from "@/app/actions";
+import { updateProfile } from "@/app/actions";
+import { SignOutForm } from "@/components/sign-out-form";
 import { SubscriptionCard } from "@/components/subscription-card";
+import { MAX_NAME_CHARS } from "@/lib/validation";
+import { DEFAULT_TIER, isTierName } from "@/lib/tiers";
 import { User, Mail, Calendar, Save, LogOut, ShieldCheck } from "lucide-react";
 
-export default async function ProfilePage() {
+export default async function ProfilePage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ profile?: string; profileError?: string }>;
+}) {
+  const resolvedSearchParams = await searchParams;
+  const profileSaved = resolvedSearchParams?.profile === "saved";
+  const profileError =
+    typeof resolvedSearchParams?.profileError === "string"
+      ? resolvedSearchParams.profileError.slice(0, 200)
+      : null;
   const supabase = await createClient();
 
   // 1. Fetch Auth User
@@ -74,7 +87,7 @@ export default async function ProfilePage() {
 
           {/* Subscription Card (Re-usable Component) */}
           <SubscriptionCard
-            tier={profile?.tier || "free"}
+            tier={isTierName(profile?.tier) ? profile.tier : DEFAULT_TIER}
             usage={profile?.credits_used || 0}
           />
 
@@ -93,23 +106,45 @@ export default async function ProfilePage() {
             </h3>
 
             <form action={updateProfile} className="space-y-5">
+              {profileError && (
+                <p
+                  role="alert"
+                  className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-500"
+                >
+                  {profileError}
+                </p>
+              )}
+              {profileSaved && !profileError && (
+                <p
+                  role="status"
+                  className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-500"
+                >
+                  Profile saved.
+                </p>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div className="space-y-2">
-                  <label className="text-sm font-medium text-(--muted)">
+                  <label htmlFor="profile-first-name" className="text-sm font-medium text-(--muted)">
                     First Name
                   </label>
                   <input
+                    id="profile-first-name"
                     name="firstName"
+                    autoComplete="given-name"
+                    maxLength={MAX_NAME_CHARS}
                     defaultValue={profile?.first_name || ""}
                     className="w-full p-2.5 border border-(--border) rounded-lg bg-background text-foreground focus:ring-2 focus:ring-foreground focus:border-transparent outline-none transition"
                   />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-sm font-medium text-(--muted)">
+                  <label htmlFor="profile-last-name" className="text-sm font-medium text-(--muted)">
                     Last Name
                   </label>
                   <input
+                    id="profile-last-name"
                     name="lastName"
+                    autoComplete="family-name"
+                    maxLength={MAX_NAME_CHARS}
                     defaultValue={profile?.last_name || ""}
                     className="w-full p-2.5 border border-(--border) rounded-lg bg-background text-foreground focus:ring-2 focus:ring-foreground focus:border-transparent outline-none transition"
                   />
@@ -117,10 +152,12 @@ export default async function ProfilePage() {
               </div>
 
               <div className="space-y-2">
-                <label className="text-sm font-medium text-(--muted)">
+                <p id="profile-email-label" className="text-sm font-medium text-(--muted)">
                   Email Address
-                </label>
-                <div className="flex items-center gap-3 w-full p-2.5 border border-(--border) bg-background rounded-lg text-(--muted) cursor-not-allowed">
+                </p>
+                <div
+                  aria-labelledby="profile-email-label"
+                  className="flex items-center gap-3 w-full p-2.5 border border-(--border) bg-background rounded-lg text-(--muted) cursor-not-allowed">
                   <Mail size={16} />
                   <span>{user.email}</span>
                 </div>
@@ -150,11 +187,11 @@ export default async function ProfilePage() {
                 Sign out of your account on this device. Your data will remain
                 safe.
               </p>
-              <form action={signOut}>
+              <SignOutForm>
                 <button className="whitespace-nowrap bg-(--surface) text-red-500 border border-red-500/20 px-5 py-2 rounded-lg hover:bg-red-500/10 transition flex items-center gap-2 text-sm font-medium shadow-sm">
                   <LogOut size={16} /> Sign Out
                 </button>
-              </form>
+              </SignOutForm>
             </div>
           </section>
         </div>

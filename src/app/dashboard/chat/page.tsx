@@ -1,8 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { chatWithBrain } from "@/app/actions";
+import { useEffect, useRef, useState } from "react";
+import {
+  createChatThread,
+  deleteChatThread,
+  getChatMessages,
+  importLocalChatThreads,
+  listChatThreads,
+  renameChatThread,
+  setChatThreadPinned,
+  type ChatThreadSummary,
+} from "@/app/actions";
 import {
   Bot,
   MessageSquare,
@@ -18,6 +27,14 @@ import {
 import Markdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import { useTheme } from "@/components/theme-provider";
+import { Modal, dialogButtonClass } from "@/components/ui/modal";
+import { createClient } from "@/lib/supabase/client";
+import { MAX_CHAT_QUESTION_CHARS } from "@/lib/validation";
+import { readChatStream } from "@/lib/chat-stream";
+import {
+  getChatStorageKeys,
+  removeLegacyChatStorage,
+} from "@/lib/chat-storage";
 
 interface Source {
   id: string;
@@ -25,6 +42,8 @@ interface Source {
   similarity: number;
   snippet?: string;
   highlight?: string;
+  /** Citation number used in the answer text. */
+  label?: number;
 }
 
 type Message = {
@@ -33,22 +52,19 @@ type Message = {
   content: string;
   createdAt: string;
   sources?: Source[] | null;
+  /** Failed request; shown as an error and never sent back to the model. */
+  isError?: boolean;
 };
 
-type Thread = {
-  id: string;
-  title: string;
-  pinned: boolean;
-  createdAt: string;
-  updatedAt: string;
-  messages: Message[];
-};
+type Thread = ChatThreadSummary;
 
-const CHAT_STORAGE_KEY = "synapse-chat-threads-v1";
-const ACTIVE_THREAD_STORAGE_KEY = "synapse-chat-active-thread-v1";
 const DEFAULT_THREAD_TITLE = "New thread";
-const WELCOME_MESSAGE =
-  "Hello! I am your second brain. Ask me anything about your notes.";
+const WELCOME_MESSAGE: Message = {
+  id: "welcome",
+  role: "assistant",
+  content: "Hello! I am your second brain. Ask me anything about your notes.",
+  createdAt: new Date(0).toISOString(),
+};
 
 function createId() {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
@@ -57,45 +73,14 @@ function createId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function createMessage(
-  role: "user" | "assistant",
-  content: string,
-  sources: Source[] | null = null,
-): Message {
-  return {
-    id: createId(),
-    role,
-    content,
-    createdAt: new Date().toISOString(),
-    sources,
-  };
-}
-
-function createThread(title = DEFAULT_THREAD_TITLE): Thread {
-  const now = new Date().toISOString();
-  return {
-    id: createId(),
-    title,
-    pinned: false,
-    createdAt: now,
-    updatedAt: now,
-    messages: [createMessage("assistant", WELCOME_MESSAGE)],
-  };
-}
-
-function parseDateOrNow(value: unknown) {
-  if (typeof value !== "string") return new Date().toISOString();
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return new Date().toISOString();
-  return date.toISOString();
+function createMessage(role: "user" | "assistant", content: string): Message {
+  return { id: createId(), role, content, createdAt: new Date().toISOString() };
 }
 
 function sortThreads(threads: Thread[]) {
   return [...threads].sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-    return (
-      new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-    );
+    return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
   });
 }
 
@@ -103,20 +88,6 @@ function clipText(value: string, limit: number) {
   const normalized = value.replace(/\s+/g, " ").trim();
   if (normalized.length <= limit) return normalized;
   return `${normalized.slice(0, limit)}...`;
-}
-
-function deriveThreadTitleFromPrompt(content: string) {
-  const trimmed = content.replace(/\s+/g, " ").trim();
-  if (!trimmed) return DEFAULT_THREAD_TITLE;
-  return clipText(trimmed, 48);
-}
-
-function getThreadPreview(thread: Thread) {
-  const latestUserMessage = [...thread.messages]
-    .reverse()
-    .find((message) => message.role === "user");
-  const fallback = thread.messages[thread.messages.length - 1];
-  return clipText((latestUserMessage || fallback)?.content || "", 56);
 }
 
 function formatShortDate(value: string) {
@@ -140,208 +111,166 @@ function buildCitationHref(source: Source) {
     : `/dashboard/notes/${source.id}`;
 }
 
-function parseSource(value: unknown): Source | null {
-  if (!value || typeof value !== "object") return null;
-  const candidate = value as Record<string, unknown>;
-  const id = String(candidate.id || "").trim();
-  const content = String(candidate.content || "").trim();
-  if (!id || !content) return null;
-  return {
-    id,
-    content,
-    similarity:
-      typeof candidate.similarity === "number" ? candidate.similarity : 0,
-    snippet:
-      typeof candidate.snippet === "string" ? candidate.snippet : undefined,
-    highlight:
-      typeof candidate.highlight === "string" ? candidate.highlight : undefined,
-  };
-}
-
-function parseMessage(value: unknown): Message | null {
-  if (!value || typeof value !== "object") return null;
-  const candidate = value as Record<string, unknown>;
-  const role = candidate.role === "assistant" ? "assistant" : "user";
-  const content = String(candidate.content || "").trim();
-  if (!content) return null;
-  const rawSources = Array.isArray(candidate.sources) ? candidate.sources : [];
-  const sources = rawSources.map(parseSource).filter(Boolean) as Source[];
-  return {
-    id:
-      typeof candidate.id === "string" && candidate.id
-        ? candidate.id
-        : createId(),
-    role,
-    content,
-    createdAt: parseDateOrNow(candidate.createdAt),
-    sources: sources.length > 0 ? sources : null,
-  };
-}
-
-function parseThread(value: unknown): Thread | null {
-  if (!value || typeof value !== "object") return null;
-  const candidate = value as Record<string, unknown>;
-  const rawMessages = Array.isArray(candidate.messages) ? candidate.messages : [];
-  const messages = rawMessages.map(parseMessage).filter(Boolean) as Message[];
-
-  return {
-    id:
-      typeof candidate.id === "string" && candidate.id
-        ? candidate.id
-        : createId(),
-    title:
-      typeof candidate.title === "string" && candidate.title.trim()
-        ? clipText(candidate.title.trim(), 80)
-        : DEFAULT_THREAD_TITLE,
-    pinned: Boolean(candidate.pinned),
-    createdAt: parseDateOrNow(candidate.createdAt),
-    updatedAt: parseDateOrNow(candidate.updatedAt),
-    messages: messages.length > 0 ? messages : [createMessage("assistant", WELCOME_MESSAGE)],
-  };
-}
-
-function loadThreadsFromStorage() {
+/**
+ * Threads used to live in localStorage. Uploads any this browser still has
+ * for the user, then removes them. Returns true if anything was imported.
+ */
+async function migrateLocalThreads(userId: string) {
+  const keys = getChatStorageKeys(userId);
+  let raw: string | null = null;
   try {
-    const raw = window.localStorage.getItem(CHAT_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return sortThreads(parsed.map(parseThread).filter(Boolean) as Thread[]);
+    raw = window.localStorage.getItem(keys.threads);
   } catch {
-    return [];
+    return false;
   }
+  if (!raw) return false;
+
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    // Unreadable; drop it below.
+  }
+  const result = Array.isArray(parsed) ? await importLocalChatThreads(parsed) : null;
+  // Keep the local copy if the upload failed, so nothing is lost.
+  if (result && "error" in result && result.error) return false;
+  try {
+    window.localStorage.removeItem(keys.threads);
+    window.localStorage.removeItem(keys.activeThread);
+  } catch {
+    // localStorage may be unavailable
+  }
+  return Boolean(result && "imported" in result && result.imported);
 }
 
 export default function ChatPage() {
   const [input, setInput] = useState("");
   const [threads, setThreads] = useState<Thread[]>([]);
+  const [messagesByThread, setMessagesByThread] = useState<Record<string, Message[]>>({});
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [isWaitingForAnswer, setIsWaitingForAnswer] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const { theme } = useTheme();
   const isDark = theme === "dark";
+  const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
 
-  const activeThread = useMemo(
-    () => threads.find((thread) => thread.id === activeThreadId) || null,
-    [threads, activeThreadId],
-  );
+  const activeThread = threads.find((thread) => thread.id === activeThreadId) || null;
+  const loadedMessages = activeThreadId ? messagesByThread[activeThreadId] : undefined;
+  const activeMessages =
+    loadedMessages && loadedMessages.length > 0 ? loadedMessages : [WELCOME_MESSAGE];
 
-  const activeMessages = activeThread?.messages || [];
+  function setThreadMessages(threadId: string, update: (messages: Message[]) => Message[]) {
+    setMessagesByThread((prev) => ({ ...prev, [threadId]: update(prev[threadId] ?? []) }));
+  }
 
-  useEffect(() => {
-    const loadedThreads = loadThreadsFromStorage();
-    let storedActiveThreadId: string | null = null;
-    try {
-      storedActiveThreadId = window.localStorage.getItem(
-        ACTIVE_THREAD_STORAGE_KEY,
-      );
-    } catch {
-      // localStorage may be unavailable (private browsing, storage disabled)
-    }
-
-    if (loadedThreads.length === 0) {
-      const firstThread = createThread();
-      setThreads([firstThread]);
-      setActiveThreadId(firstThread.id);
-      setIsHydrated(true);
-      return;
-    }
-
-    setThreads(loadedThreads);
-    setActiveThreadId(
-      storedActiveThreadId &&
-        loadedThreads.some((thread) => thread.id === storedActiveThreadId)
-        ? storedActiveThreadId
-        : loadedThreads[0].id,
+  function updateThread(threadId: string, patch: Partial<Thread>) {
+    setThreads((prev) =>
+      sortThreads(prev.map((thread) => (thread.id === threadId ? { ...thread, ...patch } : thread))),
     );
-    setIsHydrated(true);
+  }
+
+  function getThreadPreview(thread: Thread) {
+    const messages = messagesByThread[thread.id] ?? [];
+    const latestUser = [...messages].reverse().find((message) => message.role === "user");
+    return clipText(latestUser?.content ?? "", 56);
+  }
+
+  // Load threads from the server (after uploading any left in localStorage).
+  useEffect(() => {
+    let isActive = true;
+    removeLegacyChatStorage();
+
+    (async () => {
+      const {
+        data: { session },
+      } = await createClient().auth.getSession();
+      if (session?.user.id) await migrateLocalThreads(session.user.id);
+
+      let result = await listChatThreads();
+      if (result.threads && result.threads.length === 0) {
+        const created = await createChatThread();
+        result = created.thread ? { threads: [created.thread] } : { error: created.error };
+      }
+      if (!isActive) return;
+
+      if (result.error || !result.threads) {
+        setLoadError(result.error ?? "Could not load your threads.");
+      } else {
+        setThreads(sortThreads(result.threads));
+        setActiveThreadId(result.threads[0]?.id ?? null);
+      }
+      setIsHydrated(true);
+    })();
+
+    return () => {
+      isActive = false;
+    };
   }, []);
 
+  // Load a thread's messages the first time it is opened.
   useEffect(() => {
-    if (!isHydrated) return;
-    try {
-      window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(threads));
-      if (activeThreadId) {
-        window.localStorage.setItem(ACTIVE_THREAD_STORAGE_KEY, activeThreadId);
-      } else {
-        window.localStorage.removeItem(ACTIVE_THREAD_STORAGE_KEY);
-      }
-    } catch {
-      // localStorage may be full or unavailable
-    }
-  }, [threads, activeThreadId, isHydrated]);
+    if (!activeThreadId || messagesByThread[activeThreadId]) return;
+    let isActive = true;
+    getChatMessages(activeThreadId).then((result) => {
+      if (!isActive) return;
+      setMessagesByThread((prev) =>
+        prev[activeThreadId] ? prev : { ...prev, [activeThreadId]: result.messages ?? [] },
+      );
+    });
+    return () => {
+      isActive = false;
+    };
+  }, [activeThreadId, messagesByThread]);
 
+  // Follow the conversation, including while an answer streams in.
+  const lastMessageLength = activeMessages.at(-1)?.content.length ?? 0;
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [activeThreadId, activeMessages.length, isLoading]);
+  }, [activeThreadId, activeMessages.length, lastMessageLength, isWaitingForAnswer]);
 
-  function createNewThread(activate = true) {
-    const thread = createThread();
+  async function createNewThread(activate = true) {
+    const result = await createChatThread();
+    if (!result.thread) return;
+    const thread = result.thread;
     setThreads((prev) => sortThreads([thread, ...prev]));
+    setMessagesByThread((prev) => ({ ...prev, [thread.id]: [] }));
     if (activate) setActiveThreadId(thread.id);
   }
 
-  function renameThread(threadId: string) {
+  async function renameThread(threadId: string, nextTitle: string) {
     const thread = threads.find((item) => item.id === threadId);
     if (!thread) return;
-    const nextTitle = window.prompt("Rename thread", thread.title);
-    if (!nextTitle) return;
     const title = clipText(nextTitle.trim(), 80);
     if (!title) return;
 
-    setThreads((prev) =>
-      sortThreads(
-        prev.map((item) =>
-          item.id === threadId
-            ? { ...item, title, updatedAt: new Date().toISOString() }
-            : item,
-        ),
-      ),
-    );
+    const previous = thread.title;
+    updateThread(threadId, { title });
+    const result = await renameChatThread(threadId, title);
+    if (result.error) updateThread(threadId, { title: previous });
   }
 
-  function toggleThreadPin(threadId: string) {
-    setThreads((prev) =>
-      sortThreads(
-        prev.map((thread) =>
-          thread.id === threadId
-            ? {
-                ...thread,
-                pinned: !thread.pinned,
-                updatedAt: new Date().toISOString(),
-              }
-            : thread,
-        ),
-      ),
-    );
-  }
-
-  function deleteThread(threadId: string) {
+  async function toggleThreadPin(threadId: string) {
     const thread = threads.find((item) => item.id === threadId);
     if (!thread) return;
-    const shouldDelete = window.confirm(
-      `Delete "${thread.title}"? This cannot be undone.`,
-    );
-    if (!shouldDelete) return;
+    updateThread(threadId, { pinned: !thread.pinned });
+    const result = await setChatThreadPinned(threadId, !thread.pinned);
+    if (result.error) updateThread(threadId, { pinned: thread.pinned });
+  }
 
-    let nextActiveThreadId: string | null = null;
-    setThreads((prev) => {
-      const remaining = prev.filter((item) => item.id !== threadId);
-      if (remaining.length === 0) {
-        const replacement = createThread();
-        nextActiveThreadId = replacement.id;
-        return [replacement];
-      }
-      const sorted = sortThreads(remaining);
-      if (activeThreadId === threadId) {
-        nextActiveThreadId = sorted[0].id;
-      }
-      return sorted;
-    });
+  async function deleteThread(threadId: string) {
+    const result = await deleteChatThread(threadId);
+    if (result.error) return;
 
-    if (nextActiveThreadId) {
-      setActiveThreadId(nextActiveThreadId);
+    const remaining = threads.filter((item) => item.id !== threadId);
+    setThreads(remaining);
+    if (remaining.length === 0) {
+      await createNewThread(true);
+    } else if (activeThreadId === threadId) {
+      setActiveThreadId(remaining[0].id);
     }
   }
 
@@ -351,78 +280,73 @@ export default function ChatPage() {
 
     const question = input.trim();
     const threadId = activeThread.id;
-    const historyForModel = activeThread.messages.map((message) => ({
-      role: message.role,
-      content: message.content,
-    }));
     const userMessage = createMessage("user", question);
+    const answerId = createId();
 
     setInput("");
     setIsLoading(true);
+    setIsWaitingForAnswer(true);
+    setThreadMessages(threadId, (messages) => [...messages, userMessage]);
+    updateThread(threadId, { updatedAt: new Date().toISOString() });
 
-    setThreads((prev) =>
-      sortThreads(
-        prev.map((thread) => {
-          if (thread.id !== threadId) return thread;
-          const hasPreviousUserMessages = thread.messages.some(
-            (message) => message.role === "user",
-          );
-          return {
-            ...thread,
-            title:
-              !hasPreviousUserMessages && thread.title === DEFAULT_THREAD_TITLE
-                ? deriveThreadTitleFromPrompt(question)
-                : thread.title,
-            messages: [...thread.messages, userMessage],
-            updatedAt: new Date().toISOString(),
-          };
-        }),
-      ),
-    );
+    // Writes into the assistant message being streamed, creating it on first use.
+    const patchAnswer = (patch: (message: Message) => Message) =>
+      setThreadMessages(threadId, (messages) => {
+        const exists = messages.some((message) => message.id === answerId);
+        const base = exists ? messages : [...messages, { ...createMessage("assistant", ""), id: answerId }];
+        return base.map((message) => (message.id === answerId ? patch(message) : message));
+      });
+    const showError = (error: string) => {
+      setIsWaitingForAnswer(false);
+      patchAnswer((message) => ({ ...message, content: error, isError: true, sources: null }));
+    };
 
     try {
-      const { answer, sources } = await chatWithBrain(historyForModel, question);
-      const assistantMessage = createMessage(
-        "assistant",
-        answer || "I couldn't generate a response.",
-        (sources as Source[] | null | undefined) || null,
-      );
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ threadId, question }),
+      });
 
-      setThreads((prev) =>
-        sortThreads(
-          prev.map((thread) =>
-            thread.id === threadId
-              ? {
-                  ...thread,
-                  messages: [...thread.messages, assistantMessage],
-                  updatedAt: new Date().toISOString(),
-                }
-              : thread,
-          ),
-        ),
-      );
+      if (!response.ok || !response.body) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        showError(body?.error || "Sorry, I couldn't reach the server. Please try again.");
+        return;
+      }
+
+      for await (const event of readChatStream(response.body)) {
+        if (event.type === "delta") {
+          setIsWaitingForAnswer(false);
+          patchAnswer((message) => ({ ...message, content: message.content + event.text }));
+        } else if (event.type === "done") {
+          setIsWaitingForAnswer(false);
+          patchAnswer((message) => ({
+            ...message,
+            id: event.messageId ?? message.id,
+            sources: event.sources.length > 0 ? event.sources : null,
+          }));
+          updateThread(threadId, { title: event.threadTitle, updatedAt: new Date().toISOString() });
+        } else {
+          showError(event.error);
+        }
+      }
     } catch {
-      const fallbackMessage = createMessage(
-        "assistant",
-        "Sorry, I encountered an error accessing your brain.",
-      );
-      setThreads((prev) =>
-        sortThreads(
-          prev.map((thread) =>
-            thread.id === threadId
-              ? {
-                  ...thread,
-                  messages: [...thread.messages, fallbackMessage],
-                  updatedAt: new Date().toISOString(),
-                }
-              : thread,
-          ),
-        ),
-      );
+      showError("Sorry, I couldn't reach the server. Please try again.");
     } finally {
       setIsLoading(false);
+      setIsWaitingForAnswer(false);
     }
   };
+
+  if (loadError) {
+    return (
+      <div className="max-w-6xl mx-auto px-6 py-6">
+        <p role="alert" className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-red-500">
+          {loadError}
+        </p>
+      </div>
+    );
+  }
 
   if (!isHydrated) {
     return (
@@ -479,16 +403,7 @@ export default function ChatPage() {
             return (
               <div
                 key={thread.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => setActiveThreadId(thread.id)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    setActiveThreadId(thread.id);
-                  }
-                }}
-                className={`w-full cursor-pointer text-left rounded-xl border p-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                className={`w-full rounded-xl border p-3 transition-colors focus-within:ring-2 focus-within:ring-emerald-500/50 ${
                   isActive
                     ? isDark
                       ? "border-emerald-500/50 bg-neutral-800"
@@ -499,7 +414,12 @@ export default function ChatPage() {
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveThreadId(thread.id)}
+                    aria-current={isActive ? "true" : undefined}
+                    className="min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-none"
+                  >
                     <p className="text-sm font-semibold truncate">
                       {thread.title}
                     </p>
@@ -518,20 +438,19 @@ export default function ChatPage() {
                       )}
                       <span
                         className={`text-[10px] ${
-                          isDark ? "text-gray-500" : "text-gray-400"
+                          isDark ? "text-gray-400" : "text-gray-500"
                         }`}
                       >
                         {formatShortDate(thread.updatedAt)}
                       </span>
                     </div>
-                  </div>
+                  </button>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        toggleThreadPin(thread.id);
-                      }}
+                      onClick={() => toggleThreadPin(thread.id)}
+                      aria-label={`${thread.pinned ? "Unpin" : "Pin"} thread ${thread.title}`}
+                      aria-pressed={thread.pinned}
                       className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
                         isDark
                           ? "border-neutral-700 text-gray-300 hover:border-amber-500/40"
@@ -543,10 +462,8 @@ export default function ChatPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        renameThread(thread.id);
-                      }}
+                      onClick={() => setRenameTarget({ id: thread.id, title: thread.title })}
+                      aria-label={`Rename thread ${thread.title}`}
                       className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
                         isDark
                           ? "border-neutral-700 text-gray-300 hover:border-neutral-500"
@@ -558,10 +475,8 @@ export default function ChatPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        deleteThread(thread.id);
-                      }}
+                      onClick={() => setDeleteTarget({ id: thread.id, title: thread.title })}
+                      aria-label={`Delete thread ${thread.title}`}
                       className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
                         isDark
                           ? "border-neutral-700 text-red-400 hover:border-red-500/40"
@@ -601,7 +516,12 @@ export default function ChatPage() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 space-y-4">
+        <div
+          className="flex-1 overflow-y-auto p-6 space-y-4"
+          role="log"
+          aria-live="polite"
+          aria-label="Conversation"
+        >
           {activeMessages.map((msg) => (
             <div
               key={msg.id}
@@ -616,12 +536,17 @@ export default function ChatPage() {
               )}
 
               <div
+                role={msg.isError ? "alert" : undefined}
                 className={`max-w-[78%] rounded-2xl p-4 ${
                   msg.role === "user"
                     ? isDark
                       ? "bg-white text-black"
                       : "bg-black text-white"
-                    : isDark
+                    : msg.isError
+                      ? isDark
+                        ? "bg-red-950/40 border border-red-800 text-red-200"
+                        : "bg-red-50 border border-red-200 text-red-700"
+                      : isDark
                       ? "bg-neutral-800 border border-neutral-700"
                       : "bg-gray-50 border border-gray-200"
                 }`}
@@ -666,6 +591,7 @@ export default function ChatPage() {
                           }`}
                           title={source.snippet || source.content}
                         >
+                          {source.label ? `[${source.label}] ` : ""}
                           {(source.snippet || source.content).substring(0, 24)}
                           {(source.snippet || source.content).length > 24
                             ? "..."
@@ -692,7 +618,7 @@ export default function ChatPage() {
             </div>
           ))}
 
-          {isLoading && (
+          {isWaitingForAnswer && (
             <div className="flex gap-3">
               <div className="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center shadow-lg shadow-blue-500/20">
                 <Bot size={18} className="text-white animate-pulse" />
@@ -724,7 +650,9 @@ export default function ChatPage() {
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              maxLength={MAX_CHAT_QUESTION_CHARS}
               placeholder="Continue this thread..."
+              aria-label="Message"
               className={`flex-1 p-4 rounded-xl border transition-colors ${
                 isDark
                   ? "bg-neutral-950 border-neutral-800 text-gray-100 placeholder:text-gray-500 focus:border-neutral-600"
@@ -748,6 +676,81 @@ export default function ChatPage() {
           </form>
         </div>
       </div>
+
+      {renameTarget && (
+        <Modal title="Rename thread" onClose={() => setRenameTarget(null)}>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const title = new FormData(event.currentTarget).get("title");
+              renameThread(renameTarget.id, typeof title === "string" ? title : "");
+              setRenameTarget(null);
+            }}
+          >
+            <label htmlFor="rename-thread-title" className="sr-only">
+              Thread title
+            </label>
+            <input
+              id="rename-thread-title"
+              name="title"
+              data-autofocus
+              defaultValue={renameTarget.title}
+              maxLength={80}
+              required
+              className={`w-full rounded-xl border px-3 py-2 text-sm outline-none ${
+                isDark
+                  ? "bg-neutral-950 border-neutral-800 text-gray-100 focus:border-neutral-600"
+                  : "bg-gray-50 border-gray-200 text-gray-900 focus:border-gray-400"
+              }`}
+            />
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setRenameTarget(null)}
+                className={dialogButtonClass("secondary", isDark)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className={dialogButtonClass("primary", isDark)}>
+                Save
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {deleteTarget && (
+        <Modal
+          title="Delete thread"
+          titleClassName="text-red-500"
+          role="alertdialog"
+          onClose={() => setDeleteTarget(null)}
+        >
+          <p className="text-sm leading-relaxed">
+            Delete &ldquo;{deleteTarget.title}&rdquo;? This cannot be undone.
+          </p>
+          <div className="mt-5 flex gap-2">
+            <button
+              type="button"
+              data-autofocus
+              onClick={() => setDeleteTarget(null)}
+              className={dialogButtonClass("secondary", isDark)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                deleteThread(deleteTarget.id);
+                setDeleteTarget(null);
+              }}
+              className={dialogButtonClass("danger", isDark)}
+            >
+              Delete
+            </button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

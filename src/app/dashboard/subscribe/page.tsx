@@ -2,6 +2,9 @@ import Link from "next/link";
 import { Check, Crown, ShieldCheck, Sparkles, Zap } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { TIER_CONFIG } from "@/lib/tiers";
+import { isActiveSubscriptionStatus } from "@/lib/billing";
+import { isBillingConfigured } from "@/lib/stripe";
+import { openBillingPortal, startCheckout } from "@/app/actions/billing";
 
 const plans = [
   {
@@ -42,7 +45,11 @@ const plans = [
 export default async function SubscribePage({
   searchParams,
 }: {
-  searchParams?: Promise<{ plan?: string }>;
+  searchParams?: Promise<{
+    plan?: string;
+    billingError?: string;
+    checkout?: string;
+  }>;
 }) {
   const supabase = await createClient();
   const resolvedSearchParams = await searchParams;
@@ -71,11 +78,20 @@ export default async function SubscribePage({
 
   const { data: profile } = await supabase
     .from("profiles")
-    .select("tier")
+    .select("tier, stripe_customer_id, subscription_status")
     .eq("id", user.id)
     .single();
 
   const currentPlan = (profile?.tier || "free") as (typeof plans)[number]["id"];
+  const hasActiveSubscription =
+    Boolean(profile?.stripe_customer_id) &&
+    isActiveSubscriptionStatus(profile?.subscription_status);
+  const billingReady = isBillingConfigured();
+  const checkoutSucceeded = resolvedSearchParams?.checkout === "success";
+  const billingError =
+    typeof resolvedSearchParams?.billingError === "string"
+      ? resolvedSearchParams.billingError.slice(0, 200)
+      : null;
   const selectedPlan = (plans.find(
     (plan) => plan.id === resolvedSearchParams?.plan,
   ) ||
@@ -205,22 +221,83 @@ export default async function SubscribePage({
             Billed monthly. Cancel anytime.
           </div>
 
-          <button
-            type="button"
-            className={`mt-6 w-full rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
-              selectedPlan.id === currentPlan
-                ? "border border-(--border) text-(--muted) cursor-not-allowed"
-                : "bg-foreground text-background hover:opacity-90"
-            }`}
-            disabled={selectedPlan.id === currentPlan}
-          >
-            {selectedPlan.id === currentPlan
-              ? "Current plan"
-              : `Proceed with ${selectedPlan.name}`}
-          </button>
+          {checkoutSucceeded && (
+            <p
+              role="status"
+              className="mt-6 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-500"
+            >
+              Payment received. Your plan updates within a few seconds; refresh
+              if it still shows the old plan.
+            </p>
+          )}
+
+          {billingError && (
+            <p
+              role="alert"
+              className="mt-6 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-500"
+            >
+              {billingError}
+            </p>
+          )}
+
+          {selectedPlan.id === currentPlan ? (
+            <button
+              type="button"
+              disabled
+              className="mt-6 w-full rounded-xl border border-(--border) px-4 py-2 text-sm font-semibold text-(--muted) cursor-not-allowed"
+            >
+              Current plan
+            </button>
+          ) : hasActiveSubscription ? (
+            // Plan changes and cancellation (moving to Free) go through the
+            // Stripe portal so proration and billing stay in Stripe.
+            <form action={openBillingPortal}>
+              <button
+                type="submit"
+                disabled={!billingReady}
+                className="mt-6 w-full rounded-xl bg-foreground px-4 py-2 text-sm font-semibold text-background transition-all hover:opacity-90 disabled:opacity-50"
+              >
+                {selectedPlan.id === "free"
+                  ? "Cancel subscription"
+                  : `Switch to ${selectedPlan.name}`}
+              </button>
+            </form>
+          ) : selectedPlan.id === "free" ? (
+            <button
+              type="button"
+              disabled
+              className="mt-6 w-full rounded-xl border border-(--border) px-4 py-2 text-sm font-semibold text-(--muted) cursor-not-allowed"
+            >
+              Free plan
+            </button>
+          ) : (
+            <form action={startCheckout}>
+              <input type="hidden" name="tier" value={selectedPlan.id} />
+              <button
+                type="submit"
+                disabled={!billingReady}
+                className="mt-6 w-full rounded-xl bg-foreground px-4 py-2 text-sm font-semibold text-background transition-all hover:opacity-90 disabled:opacity-50"
+              >
+                {`Continue to payment for ${selectedPlan.name}`}
+              </button>
+            </form>
+          )}
+
+          {hasActiveSubscription && (
+            <form action={openBillingPortal} className="mt-3">
+              <button
+                type="submit"
+                className="w-full text-xs font-semibold text-(--muted) underline underline-offset-2 hover:text-foreground"
+              >
+                Manage billing and invoices
+              </button>
+            </form>
+          )}
 
           <p className="mt-3 text-[11px] text-(--muted)">
-            Payments aren’t wired yet. We’ll connect Stripe next.
+            {billingReady
+              ? "Payments are processed securely by Stripe."
+              : "Billing is not configured on this deployment yet."}
           </p>
         </aside>
       </div>

@@ -11,7 +11,7 @@ import {
   Moon,
   User,
 } from "lucide-react";
-import { signOut } from "@/app/actions";
+import { SignOutForm } from "@/components/sign-out-form";
 import { useTheme } from "@/components/theme-provider";
 
 const navItems = [
@@ -27,6 +27,7 @@ export function Navbar() {
 
   return (
     <nav
+      aria-label="Main"
       className={`border-b sticky top-0 backdrop-blur-xl z-50 transition-colors ${
         isDark
           ? "bg-neutral-900/75 border-neutral-800"
@@ -75,6 +76,7 @@ export function Navbar() {
               <Link
                 key={item.href}
                 href={item.href}
+                aria-current={isActive ? "page" : undefined}
                 className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-all ${
                   isActive
                     ? isDark
@@ -102,11 +104,11 @@ export function Navbar() {
                 ? "border-neutral-700 bg-neutral-900 text-gray-200 hover:border-neutral-500"
                 : "border-gray-200 bg-white text-gray-700 hover:border-gray-400"
             }`}
-            aria-label="Toggle theme"
+            aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
           >
             {isDark ? <Sun size={18} /> : <Moon size={18} />}
           </button>
-          <form action={signOut}>
+          <SignOutForm>
             <button
               type="submit"
               className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-colors ${
@@ -118,7 +120,7 @@ export function Navbar() {
               <LogOut size={18} />
               Sign Out
             </button>
-          </form>
+          </SignOutForm>
         </div>
       </div>
     </nav>

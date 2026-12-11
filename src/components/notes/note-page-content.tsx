@@ -4,12 +4,15 @@ import Link from "next/link";
 import { ArrowLeft, Sparkles } from "lucide-react";
 import { useTheme } from "@/components/theme-provider";
 import { NoteEditor } from "@/components/notes/note-editor";
+import { IndexingStatus, type EmbeddingStatus } from "@/components/notes/indexing-status";
 
 interface Note {
   id: string;
   content: string;
   created_at: string;
   tags?: string[] | null;
+  embedding_status?: EmbeddingStatus | null;
+  embedding_error?: string | null;
 }
 
 interface RelatedNote {
@@ -59,6 +62,12 @@ export function NotePageContent({
           <ArrowLeft size={16} /> Back to Dashboard
         </Link>
 
+        <IndexingStatus
+          noteId={note.id}
+          status={note.embedding_status}
+          error={note.embedding_error}
+        />
+
         {/* We pass the note data to the Client Component */}
         <NoteEditor note={note} maxChars={maxChars} highlightText={highlightText} />
       </div>
@@ -85,7 +94,7 @@ export function NotePageContent({
             </span>
           </div>
           {outgoingLinks.length === 0 ? (
-            <p className={isDark ? "text-gray-500" : "text-gray-400"}>
+            <p className={isDark ? "text-gray-400" : "text-gray-500"}>
               No outgoing links yet.
             </p>
           ) : (
@@ -127,7 +136,7 @@ export function NotePageContent({
             </span>
           </div>
           {backlinks.length === 0 ? (
-            <p className={isDark ? "text-gray-500" : "text-gray-400"}>
+            <p className={isDark ? "text-gray-400" : "text-gray-500"}>
               No backlinks yet.
             </p>
           ) : (
@@ -170,7 +179,7 @@ export function NotePageContent({
 
         <div className="space-y-3">
           {relatedNotes.length === 0 ? (
-            <p className={isDark ? "text-gray-500" : "text-gray-400"}>
+            <p className={isDark ? "text-gray-400" : "text-gray-500"}>
               No connections found yet.
             </p>
           ) : (

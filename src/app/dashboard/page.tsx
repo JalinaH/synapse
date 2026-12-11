@@ -1,16 +1,17 @@
 "use client";
 
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { addNote, searchNotes } from "@/app/actions";
 import { useTheme } from "@/components/theme-provider";
+import { Modal, dialogButtonClass } from "@/components/ui/modal";
 import { BookOpen, Plus, Search, Sparkles } from "lucide-react";
 import {
   LinkAutocomplete,
-  getActiveMention,
   useNoteLinkCandidates,
 } from "@/components/notes/link-autocomplete";
-import { getCaretPosition } from "@/components/notes/textarea-caret";
+import { useLinkMention } from "@/components/notes/use-link-mention";
+import { useTagInput } from "@/components/notes/use-tag-input";
 
 interface Note {
   id: string;
@@ -70,15 +71,16 @@ export default function Dashboard() {
   ];
   const [draft, setDraft] = useState("");
   const [pendingTemplate, setPendingTemplate] = useState<Template | null>(null);
-  const [tags, setTags] = useState<string[]>([]);
-  const [tagInput, setTagInput] = useState("");
+  const { tags, setTags, tagInput, setTagInput, addTag, removeTag, handleTagKeyDown } =
+    useTagInput();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const textareaWrapperRef = useRef<HTMLDivElement>(null);
-  const [cursor, setCursor] = useState(0);
-  const [mentionPosition, setMentionPosition] = useState<{
-    top: number;
-    left: number;
-  } | null>(null);
+  const mention = useLinkMention({
+    value: draft,
+    setValue: setDraft,
+    textareaRef,
+    wrapperRef: textareaWrapperRef,
+  });
   const [searchResults, setSearchResults] = useState<Note[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
@@ -89,61 +91,6 @@ export default function Dashboard() {
   const { theme } = useTheme();
   const isDark = theme === "dark";
   const linkCandidates = useNoteLinkCandidates();
-  const activeMention = getActiveMention(draft, cursor);
-
-  function updateMentionPosition(value: string, selection: number) {
-    const mention = getActiveMention(value, selection);
-    if (!mention || !textareaRef.current || !textareaWrapperRef.current) {
-      setMentionPosition(null);
-      return;
-    }
-
-    const caret = getCaretPosition(textareaRef.current, selection, value);
-    if (!caret) return;
-
-    const textareaRect = textareaRef.current.getBoundingClientRect();
-    const wrapperRect = textareaWrapperRef.current.getBoundingClientRect();
-    const offsetTop = textareaRect.top - wrapperRect.top;
-    const offsetLeft = textareaRect.left - wrapperRect.left;
-
-    const panelWidth = 320;
-    const maxLeft = textareaWrapperRef.current.clientWidth - panelWidth - 16;
-    const clampedLeft = Math.max(8, Math.min(offsetLeft + caret.left, maxLeft));
-
-    setMentionPosition({
-      top: offsetTop + caret.top + caret.lineHeight + 8,
-      left: clampedLeft,
-    });
-  }
-
-  function normalizeTag(value: string) {
-    return value.trim().replace(/^#+/, "").replace(/\s+/g, "-").toLowerCase();
-  }
-
-  function addTag(value: string) {
-    const normalized = normalizeTag(value);
-    if (!normalized) return;
-    setTags((current) =>
-      current.includes(normalized) ? current : [...current, normalized],
-    );
-    setTagInput("");
-  }
-
-  function removeTag(tag: string) {
-    setTags((current) => current.filter((item) => item !== tag));
-  }
-
-  function handleTagKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === "Enter" || event.key === ",") {
-      event.preventDefault();
-      addTag(tagInput);
-    }
-    if (event.key === "Backspace" && tagInput.length === 0 && tags.length) {
-      event.preventDefault();
-      setTags((current) => current.slice(0, -1));
-    }
-  }
-
   function handleTemplateClick(template: Template) {
     if (draft.trim().length === 0) {
       setDraft(template.body);
@@ -161,24 +108,6 @@ export default function Dashboard() {
       return `${current}${separator}${body}`;
     });
     setPendingTemplate(null);
-  }
-
-  function insertLink(noteId: string) {
-    if (!activeMention) return;
-    const before = draft.slice(0, activeMention.start);
-    const after = draft.slice(cursor);
-    const next = `${before}[[${noteId}]]${after}`;
-    const nextCursor = before.length + noteId.length + 4;
-    setDraft(next);
-    setCursor(nextCursor);
-    updateMentionPosition(next, nextCursor);
-    requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(nextCursor, nextCursor);
-      }
-    });
   }
 
   async function handleSearch(formData: FormData) {
@@ -249,7 +178,7 @@ export default function Dashboard() {
             setDraft("");
             setTags([]);
             setTagInput("");
-            setMentionPosition(null);
+            mention.reset();
           }}
         >
           <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -298,6 +227,7 @@ export default function Dashboard() {
                 onChange={(event) => setTagInput(event.target.value)}
                 onKeyDown={handleTagKeyDown}
                 placeholder="Add tags (press Enter)..."
+              aria-label="Add tags"
                 className={`flex-1 min-w-[200px] rounded-xl border px-4 py-2 text-sm transition-colors ${
                   isDark
                     ? "bg-neutral-950 border-neutral-800 text-gray-100 placeholder:text-gray-600 focus:border-neutral-600"
@@ -325,49 +255,25 @@ export default function Dashboard() {
               value={draft}
               onChange={(event) => {
                 setDraft(event.target.value);
-                setCursor(event.target.selectionStart);
-                updateMentionPosition(
-                  event.target.value,
-                  event.target.selectionStart,
-                );
+                mention.trackSelection(event);
               }}
-              onClick={(event) => {
-                setCursor(event.currentTarget.selectionStart);
-                updateMentionPosition(
-                  event.currentTarget.value,
-                  event.currentTarget.selectionStart,
-                );
-              }}
-              onKeyUp={(event) => {
-                setCursor(event.currentTarget.selectionStart);
-                updateMentionPosition(
-                  event.currentTarget.value,
-                  event.currentTarget.selectionStart,
-                );
-              }}
+              onClick={mention.trackSelection}
+              onKeyUp={mention.trackSelection}
               className={`w-full p-4 rounded-xl min-h-[220px] md:min-h-[280px] border transition-colors resize-none ${
                 isDark
                   ? "bg-neutral-950 border-neutral-800 text-gray-100 placeholder:text-gray-500 focus:border-neutral-600"
                   : "bg-gray-50 border-gray-200 text-gray-900 placeholder:text-gray-400 focus:border-gray-400"
               } outline-none`}
               placeholder="What did you learn today?"
+              aria-label="New note"
               required
             />
             <LinkAutocomplete
-              query={
-                activeMention && mentionPosition ? activeMention.query : null
-              }
+              query={mention.query}
               candidates={linkCandidates}
-              onSelect={insertLink}
+              onSelect={mention.insertLink}
               className="absolute z-20 w-[320px]"
-              style={
-                mentionPosition
-                  ? {
-                      top: mentionPosition.top,
-                      left: mentionPosition.left,
-                    }
-                  : undefined
-              }
+              style={mention.panelStyle}
             />
           </div>
           <button
@@ -384,106 +290,59 @@ export default function Dashboard() {
       </div>
 
       {modal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center px-6">
-          <div
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+        <Modal
+          title={modal.type === "success" ? "Success" : "Error"}
+          titleClassName={modal.type === "success" ? "text-emerald-500" : "text-red-500"}
+          role={modal.type === "error" ? "alertdialog" : "dialog"}
+          onClose={() => setModal(null)}
+        >
+          <p className="text-sm leading-relaxed">{modal.message}</p>
+          <button
+            type="button"
+            className={`mt-5 w-full ${dialogButtonClass("primary", isDark)}`}
             onClick={() => setModal(null)}
-          />
-          <div
-            className={`relative z-10 w-full max-w-sm rounded-2xl border p-6 shadow-2xl ${
-              isDark
-                ? "bg-neutral-900/95 border-neutral-800 text-gray-100"
-                : "bg-white/95 border-gray-200 text-gray-900"
-            }`}
-            role="dialog"
-            aria-modal="true"
           >
-            <div
-              className={`mb-3 text-sm font-semibold ${
-                modal.type === "success" ? "text-emerald-500" : "text-red-500"
-              }`}
-            >
-              {modal.type === "success" ? "Success" : "Error"}
-            </div>
-            <p className="text-sm leading-relaxed">{modal.message}</p>
-            <button
-              type="button"
-              className={`mt-5 w-full rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
-                isDark
-                  ? "bg-white text-black hover:bg-gray-100"
-                  : "bg-black text-white hover:bg-gray-900"
-              }`}
-              onClick={() => setModal(null)}
-            >
-              Close
-            </button>
-          </div>
-        </div>
+            Close
+          </button>
+        </Modal>
       )}
 
       {pendingTemplate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center px-6">
-          <div
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-            onClick={() => setPendingTemplate(null)}
-          />
-          <div
-            className={`relative z-10 w-full max-w-sm rounded-2xl border p-6 shadow-2xl ${
-              isDark
-                ? "bg-neutral-900/95 border-neutral-800 text-gray-100"
-                : "bg-white/95 border-gray-200 text-gray-900"
-            }`}
-            role="dialog"
-            aria-modal="true"
-          >
-            <div
-              className={`mb-3 text-sm font-semibold ${
-                isDark ? "text-gray-200" : "text-gray-800"
-              }`}
-            >
-              Apply template
-            </div>
-            <p className="text-sm leading-relaxed text-muted">
-              You already have text in this note. Do you want to replace it or
-              append the template?
-            </p>
-            <div className="mt-5 flex gap-2">
-              <button
-                type="button"
-                className={`flex-1 rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
-                  isDark
-                    ? "bg-neutral-800 text-gray-100 hover:bg-neutral-700"
-                    : "bg-gray-100 text-gray-800 hover:bg-gray-200"
-                }`}
-                onClick={() => applyTemplate(pendingTemplate.body, "append")}
-              >
-                Append
-              </button>
-              <button
-                type="button"
-                className={`flex-1 rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
-                  isDark
-                    ? "bg-white text-black hover:bg-gray-100"
-                    : "bg-black text-white hover:bg-gray-900"
-                }`}
-                onClick={() => applyTemplate(pendingTemplate.body, "replace")}
-              >
-                Replace
-              </button>
-            </div>
+        <Modal
+          title="Apply template"
+          titleClassName={isDark ? "text-gray-200" : "text-gray-800"}
+          role="alertdialog"
+          onClose={() => setPendingTemplate(null)}
+        >
+          <p className="text-sm leading-relaxed text-muted">
+            You already have text in this note. Do you want to replace it or
+            append the template?
+          </p>
+          <div className="mt-5 flex gap-2">
             <button
               type="button"
-              className={`mt-3 w-full rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
-                isDark
-                  ? "text-gray-300 hover:bg-neutral-800"
-                  : "text-gray-600 hover:bg-gray-100"
-              }`}
-              onClick={() => setPendingTemplate(null)}
+              data-autofocus
+              className={dialogButtonClass("secondary", isDark)}
+              onClick={() => applyTemplate(pendingTemplate.body, "append")}
             >
-              Cancel
+              Append
+            </button>
+            <button
+              type="button"
+              className={dialogButtonClass("primary", isDark)}
+              onClick={() => applyTemplate(pendingTemplate.body, "replace")}
+            >
+              Replace
             </button>
           </div>
-        </div>
+          <button
+            type="button"
+            className={`mt-3 w-full ${dialogButtonClass("secondary", isDark)}`}
+            onClick={() => setPendingTemplate(null)}
+          >
+            Cancel
+          </button>
+        </Modal>
       )}
 
       {/* 2. Search Section */}
@@ -515,6 +374,7 @@ export default function Dashboard() {
                 : "bg-gray-50 border-gray-200 text-gray-900 placeholder:text-gray-400 focus:border-gray-400"
             } outline-none`}
             placeholder="Ask your second brain..."
+              aria-label="Ask your second brain"
           />
           <button
             type="submit"
@@ -526,7 +386,7 @@ export default function Dashboard() {
       </div>
 
       {/* 3. Results Display */}
-      <div className="space-y-4">
+      <div className="space-y-4" aria-live="polite" aria-busy={isSearching}>
         {searchResults.map((note) => (
           <div
             key={note.id}
@@ -548,7 +408,7 @@ export default function Dashboard() {
           </div>
         ))}
         {hasSearched && searchResults.length === 0 && !isSearching && (
-          <p className="text-gray-400 text-center italic">No memories found.</p>
+          <p className="text-muted text-center italic">No memories found.</p>
         )}
       </div>
     </div>

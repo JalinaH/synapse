@@ -69,7 +69,7 @@ export default function RegisterPage() {
             ? "border-neutral-700 bg-neutral-900 text-gray-200 hover:border-neutral-500"
             : "border-gray-200 bg-white text-gray-700 hover:border-gray-400"
         }`}
-        aria-label="Toggle theme"
+        aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
       >
         {isDark ? <Sun size={18} /> : <Moon size={18} />}
       </button>
@@ -105,7 +105,7 @@ export default function RegisterPage() {
           }`}
         >
           {error && (
-            <div className="mb-4 rounded-xl bg-red-500/10 border border-red-500/20 px-4 py-3 text-sm text-red-500">
+            <div role="alert" className="mb-4 rounded-xl bg-red-500/10 border border-red-500/20 px-4 py-3 text-sm text-red-500">
               {error}
             </div>
           )}
@@ -182,6 +182,7 @@ export default function RegisterPage() {
                   id="firstName"
                   name="firstName"
                   type="text"
+                  maxLength={50}
                   placeholder="John"
                   required
                 />
@@ -204,6 +205,7 @@ export default function RegisterPage() {
                   id="lastName"
                   name="lastName"
                   type="text"
+                  maxLength={50}
                   placeholder="Doe"
                   required
                 />
@@ -250,6 +252,8 @@ export default function RegisterPage() {
                 id="password"
                 name="password"
                 type="password"
+                minLength={8}
+                maxLength={72}
                 placeholder="••••••••"
                 required
               />

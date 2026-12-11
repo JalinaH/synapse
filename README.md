@@ -27,8 +27,8 @@ Key capabilities:
 
 ## Requirements
 
-- Node.js 22+ (matches Docker runtime)
-- pnpm 9+
+- Node.js 22 (pinned in `package.json` `engines`; CI and Docker use the same)
+- pnpm 10 (pinned in `packageManager`; run `corepack enable` to get the exact version)
 - A Supabase project
 - A Gemini API key
 
@@ -40,13 +40,10 @@ Key capabilities:
 pnpm install
 ```
 
-2. Create `.env.local` in the project root.
+2. Copy the example env file and fill in your keys.
 
 ```bash
-NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-GEMINI_API_KEY=your_gemini_api_key
-GEMINI_EMBEDDING_MODEL=gemini-embedding-001
+cp .env.example .env.local
 ```
 
 3. Start the dev server.
@@ -65,6 +62,31 @@ pnpm dev
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Yes      | Supabase anon public key.                                     |
 | `GEMINI_API_KEY`                | Yes      | API key used for chat and embeddings.                         |
 | `GEMINI_EMBEDDING_MODEL`        | No       | Embedding model override. Defaults to `gemini-embedding-001`. |
+| `GEMINI_CHAT_MODEL`             | No       | Chat model override. Defaults to `gemini-2.5-flash`.          |
+| `NEXT_PUBLIC_SITE_URL`          | Yes (production) | Public base URL used in confirmation-email links, e.g. `https://synapse.example.com`. Falls back to `VERCEL_URL`, then `http://localhost:3000`. |
+| `STRIPE_SECRET_KEY`             | For billing | Stripe secret key (`sk_test_…` in test mode).              |
+| `STRIPE_WEBHOOK_SECRET`         | For billing | Signing secret of the webhook endpoint (`whsec_…`).        |
+| `STRIPE_PRICE_PRO`              | For billing | Stripe price id of the monthly Pro plan.                   |
+| `STRIPE_PRICE_ULTRA`            | For billing | Stripe price id of the monthly Ultra plan.                 |
+| `SUPABASE_SERVICE_ROLE_KEY`     | For billing and the embedding worker | Server-only key used by the Stripe webhook and `/api/cron/embeddings`. Never expose it to the browser. |
+| `CRON_SECRET`                   | For the embedding worker | Shared secret for `/api/cron/embeddings`. Vercel Cron sends it automatically; other schedulers must send `Authorization: Bearer <CRON_SECRET>`. The endpoint returns 401 while it is unset. |
+
+## Billing (Stripe)
+
+Billing stays disabled (the subscribe button is greyed out) until all five billing variables are set.
+
+1. In Stripe, create two recurring monthly prices for Pro and Ultra and put their ids in `STRIPE_PRICE_PRO` and `STRIPE_PRICE_ULTRA`. The prices shown on the subscribe page are display text only; Stripe charges the price on the price id.
+2. Enable the [customer portal](https://dashboard.stripe.com/test/settings/billing/portal) and allow plan switching between the two prices and cancellation.
+3. Add a webhook endpoint at `https://<your-site>/api/stripe/webhook` for these events: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`. Put its signing secret in `STRIPE_WEBHOOK_SECRET`.
+4. Apply `supabase/migrations/20261210000300_stripe_billing.sql`.
+
+For local testing, forward events with the Stripe CLI:
+
+```bash
+stripe listen --forward-to localhost:3000/api/stripe/webhook
+```
+
+The webhook is the only thing that changes a user's `tier`. It re-reads the subscription from Stripe on every event, so out-of-order deliveries are safe.
 
 ## Expected Supabase Schema
 
@@ -91,36 +113,67 @@ Credits are consumed by embedding generation and chat operations. Usage resets b
 - `pnpm build` - Build for production.
 - `pnpm start` - Start the production server.
 - `pnpm lint` - Run ESLint.
+- `pnpm test` - Unit and action tests (Vitest).
+- `pnpm test:db` - Apply the migrations and run the pgTAP tests on PGlite (no Docker needed).
+
+## Retrieval
+
+Notes are split into overlapping chunks of about 1,800 characters (`src/lib/chunking.ts`). Each chunk gets a Gemini embedding (task type `RETRIEVAL_DOCUMENT`) and a Postgres full-text vector, stored in `note_chunks`. Indexing a note costs one credit, however many chunks it has.
+
+Questions are embedded with `RETRIEVAL_QUERY`. `match_note_chunks` merges the vector and full-text rankings with reciprocal rank fusion, so exact terms and names are found even when the embedding misses them. The model sees the results as a numbered list, cites them as `[n]`, and only the notes it cited are shown as sources.
+
+
+New and edited notes are saved with `embedding_status = 'pending'` and embedded in the background:
+
+- Right after the request, using the user's own session (usually within seconds).
+- By `/api/cron/embeddings`, using the service role. This catches notes whose request-time worker was cut off, for example when a serverless function was frozen. `vercel.json` runs it daily, because Vercel's Hobby plan allows only daily crons. On Vercel Pro, change the schedule to `*/5 * * * *`; anywhere else, use the `pg_cron` example below.
+
+Both workers claim notes through `claim_pending_embeddings`, which leases each note so it is never embedded twice. Off Vercel, call the endpoint from any scheduler, for example `pg_cron` with `pg_net`:
+
+```sql
+select cron.schedule('synapse-embeddings', '*/5 * * * *', $$
+  select net.http_post(
+    url := 'https://synapse.example.com/api/cron/embeddings',
+    headers := jsonb_build_object('Authorization', 'Bearer <CRON_SECRET>')
+  )
+$$);
+```
 
 ## Docker
 
-The repository includes a multi-stage `Dockerfile` for production builds.
+The multi-stage `Dockerfile` builds Next.js in standalone mode, so the final image holds only `server.js`, the traced dependencies and static assets.
 
-Build image:
+`NEXT_PUBLIC_*` values are inlined into the browser bundle at build time, so pass them as build args:
 
 ```bash
-docker build -t synapse .
+docker build -t synapse \
+	--build-arg NEXT_PUBLIC_SUPABASE_URL=your_supabase_url \
+	--build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key \
+	--build-arg NEXT_PUBLIC_SITE_URL=https://synapse.example.com \
+	.
 ```
 
-Run container:
+Server-only secrets go in at run time:
 
 ```bash
 docker run --rm -p 3000:3000 \
-	-e NEXT_PUBLIC_SUPABASE_URL=your_supabase_url \
-	-e NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key \
 	-e GEMINI_API_KEY=your_gemini_api_key \
 	synapse
 ```
 
+Add the Stripe and `SUPABASE_SERVICE_ROLE_KEY` variables with `-e` if billing is enabled.
+
 ## Project Structure
 
-- `src/app` - App routes, layouts, and server actions.
+- `src/app` - App routes and layouts. `src/app/actions/` holds the server actions, one module per area (notes, chat, import/export, auth, billing).
+- `src/server` - Server-only logic the actions delegate to: Gemini client and prompts, credits, the embedding queue, retrieval.
 - `src/components` - Reusable UI and note/chat components.
-- `src/lib` - Tier config and Supabase client helpers.
+- `src/lib` - Shared helpers, validation, tier config, Supabase clients and schema types (`src/lib/supabase/database.types.ts`).
 - `src/types` - Shared TypeScript types.
 - `public` - Static assets.
 
 ## Notes
 
-- Chat threads are stored client-side in local storage.
+- Chat threads are stored in Postgres (`chat_threads`, `chat_messages`). Threads left in a browser's localStorage by older versions are uploaded once, the first time the chat page opens.
+- Chat answers stream from `POST /api/chat` as newline-delimited JSON (`src/lib/chat-stream.ts`). The model's history is read from the database, not sent by the browser.
 - Production deployments should run with strict Supabase RLS policies enabled.

@@ -35,6 +35,8 @@ export type CitationSource = {
   similarity: number;
   snippet: string;
   highlight: string;
+  /** The [n] the answer cited this source by, when it did. */
+  label?: number;
 };
 
 export type KeywordCandidateNote = {
@@ -57,18 +59,9 @@ export function extractEmbedding(result: EmbeddingResponse) {
   return result.embedding?.values || result.embeddings?.[0]?.values;
 }
 
-export function normalizeTagValue(tag: string) {
-  return tag
-    .trim()
-    .replace(/^#+/, "")
-    .replace(/\s+/g, "-")
-    .toLowerCase();
-}
+import { normalizeTags } from "@/lib/tags";
 
-export function normalizeTags(tags: string[]) {
-  const normalized = tags.map(normalizeTagValue).filter(Boolean);
-  return Array.from(new Set(normalized));
-}
+export { normalizeTagValue, normalizeTags } from "@/lib/tags";
 
 export function resolveCreditState(profile: CreditProfile, now: Date) {
   const { tier, credits: limit } = getTierConfig(profile.tier);
@@ -97,37 +90,51 @@ export function resolveCreditState(profile: CreditProfile, now: Date) {
   };
 }
 
+// Broad "summarize everything" questions. A question that names a topic
+// ("summarize my notes about Rust", "what do my notes say about X") is not a
+// summary request: it goes through normal retrieval instead.
+const SUMMARY_VERB_PATTERN = /\b(summari[sz]e|summary|recap|overview)\b/;
+const BROAD_SCOPE_PATTERNS = [
+  /\ball (of )?(my )?notes\b/,
+  /\beverything\b/,
+  /\bwhat are my notes about\??$/,
+];
+const TOPIC_QUALIFIER_PATTERN =
+  /\b(about|on|regarding|concerning|related to)\s+(?!(all|everything|my notes)\b)[\p{L}\p{N}]/u;
+
 export function isSummaryRequest(question: string) {
-  const normalized = question.trim().toLowerCase();
+  const normalized = normalizeWhitespace(question).toLowerCase();
   if (!normalized) return false;
+  if (TOPIC_QUALIFIER_PATTERN.test(normalized)) return false;
   return (
-    normalized.includes("summarize") ||
-    normalized.includes("summary") ||
-    normalized.includes("recap") ||
-    normalized.includes("overview") ||
-    normalized.includes("all notes") ||
-    normalized.includes("my notes") ||
-    normalized.includes("everything")
+    SUMMARY_VERB_PATTERN.test(normalized) ||
+    BROAD_SCOPE_PATTERNS.some((pattern) => pattern.test(normalized))
   );
 }
 
+// Questions that ask to combine many notes into a plan or synthesis.
+// Whole-word matches only, so "explanation", "planet" or "airplane" do not
+// trigger synthesis mode.
+const SYNTHESIS_WORD_PATTERN =
+  /\b(plan|plans|planning|roadmap|strategy|strategies|combine|synthesi[sz]e|overall)\b/;
+const SYNTHESIS_PHRASES = [
+  "based on my notes",
+  "from my notes",
+  "across my notes",
+];
+
 export function isSynthesisRequest(question: string) {
-  const normalized = question.trim().toLowerCase();
+  const normalized = normalizeWhitespace(question).toLowerCase();
   if (!normalized) return false;
   return (
-    normalized.includes("plan") ||
-    normalized.includes("roadmap") ||
-    normalized.includes("strategy") ||
-    normalized.includes("combine") ||
-    normalized.includes("synthesize") ||
-    normalized.includes("based on my notes") ||
-    normalized.includes("from my notes") ||
-    normalized.includes("across my notes") ||
-    normalized.includes("overall") ||
-    normalized.includes("diet") ||
-    normalized.includes("meal")
+    SYNTHESIS_WORD_PATTERN.test(normalized) ||
+    SYNTHESIS_PHRASES.some((phrase) => normalized.includes(phrase))
   );
 }
+
+// Below this many characters of remaining budget, a truncated note adds more
+// noise than context, so it is left out.
+const MIN_TRUNCATED_NOTE_CHARS = 200;
 
 export function buildSummaryContext(
   notes: { content: string }[],
@@ -140,7 +147,17 @@ export function buildSummaryContext(
     if (!note.content) continue;
     const next = note.content.trim();
     if (!next) continue;
-    if (total + next.length > maxChars) break;
+
+    const remaining = maxChars - total;
+    if (next.length > remaining) {
+      // A long note (Pro/Ultra allow up to 100k chars) used to end the loop
+      // with nothing collected. Include as much of it as fits instead.
+      if (remaining >= MIN_TRUNCATED_NOTE_CHARS) {
+        chunks.push(next.slice(0, remaining).trimEnd());
+      }
+      break;
+    }
+
     chunks.push(next);
     total += next.length;
   }
