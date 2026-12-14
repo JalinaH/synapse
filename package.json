@@ -18,7 +18,7 @@
     "test:db": "node scripts/test-db.mjs"
   },
   "dependencies": {
-    "@google/genai": "^1.50.1",
+    "@google/genai": "^3.9.0",
     "@supabase/ssr": "^0.12.4",
     "@supabase/supabase-js": "^2.111.0",
     "@tailwindcss/typography": "^0.5.20",
